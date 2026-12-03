@@ -1,0 +1,26 @@
+name: Sync upstream AAPS
+
+on:
+  schedule:
+    - cron: '15 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [master, dev, dev41]
+
+    steps:
+      - name: Synchronize upstream branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh repo sync "${{ github.repository }}" \
+            --branch "${{ matrix.branch }}"
