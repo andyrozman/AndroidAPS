@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.aaps.core.interfaces.logging.AAPSLogger
@@ -59,7 +60,6 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Locale
 import app.aaps.core.ui.R as Rco
 
 @Composable
@@ -77,7 +77,7 @@ fun SiteReminder(innerPadding: PaddingValues = PaddingValues(),
     var pickedDate by remember { mutableStateOf(LocalDate.now()) }
     var pickedTime by remember { mutableStateOf(LocalTime.now()) }
     val currentDate = LocalDate.now()
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
 
     val formaterDate = remember(locale) {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(locale)

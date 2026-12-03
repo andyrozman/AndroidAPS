@@ -247,9 +247,6 @@ fun FillTubingScreen(
         coreCartridgeActionsModel = coreCartridgeActionsModel,
         body = {
             if (isInSiteSelectionMode) {
-                aapsLogger.error(TAG, "In Site Location Wizard Step")
-
-                //SiteLocationWizardStep(host = coreCartridgeActionsModel)
 
                 coreCartridgeActionsModel.setTime()
 
