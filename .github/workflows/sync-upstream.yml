@@ -20,7 +20,7 @@ jobs:
     steps:
       - name: Synchronize upstream branch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
         run: |
           gh repo sync "${{ github.repository }}" \
             --branch "${{ matrix.branch }}"
