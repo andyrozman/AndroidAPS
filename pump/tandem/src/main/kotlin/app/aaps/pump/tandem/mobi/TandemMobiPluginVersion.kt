@@ -4,9 +4,9 @@ import com.jwoglom.pumpx2.BuildConfig
 
 class TandemMobiPluginVersion {
 
-    val devVersion = "4.0.1-dev-a (8.12.2026)"
+    val devVersion = "4.0.2-dev-a (8.12.2026)"
 
     val pumpX2Version = BuildConfig.PUMPX2_VERSION
-    val tandemModuleVersion = "v1.0.1.2"
+    val tandemModuleVersion = "v1.0.1.4"
 
 }
