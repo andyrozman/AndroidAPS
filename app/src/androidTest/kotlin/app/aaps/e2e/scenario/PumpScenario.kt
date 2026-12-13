@@ -47,6 +47,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -226,6 +227,10 @@ class PumpScenario(private val pump: PumpUnderTest) {
                 commandQueue.withHold("scenario: test end", RELOAD_HOLD) {
                     plugin.setPluginEnabledAwaiting(PluginType.PUMP, false)
                     virtual?.setPluginEnabledAwaiting(PluginType.PUMP, true)
+                    // Elect the pump again, as ConfigBuilder does after a switch. Without it `activePump` of this
+                    // graph stays the stopped driver, and the status read Virtual Pump queues 6 s after its start
+                    // ("Pump driver changed") ran on that driver during the next test.
+                    testGraphs.activePlugin.verifySelectionInCategories().joinAll()
                 }
             }
         }
