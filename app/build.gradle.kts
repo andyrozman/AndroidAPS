@@ -227,6 +227,8 @@ dependencies {
     // Rhino is needed by the openAPS adapter test fixtures under app/src/androidTest
     // (these files reference org.mozilla.javascript.* classes directly).
     androidTestImplementation(libs.org.mozilla.rhino)
+    // The Tandem scenarios send pumpX2 requests as the Actions screen does; the driver keeps pumpX2 as implementation.
+    if (rootProject.findProject(":pump:tandem") != null) androidTestImplementation(libs.com.github.jwoglom.pumpx2.android)
 
     debugImplementation(libs.com.squareup.leakcanary.android)
 
