@@ -795,7 +795,7 @@ class TandemMobiPumpPlugin(
                     PumpDataRefreshType.Custom_2 -> {
                         aapsLogger.error(LTag.PUMP, "Refresh_Custom_2 - Set QuickBolus settings on pump")
 
-                        val [success, description] = setQuickBolus()
+                        val (success, description) = setQuickBolus()
                         if (success) {
                             tandemPumpUtil.sendNotification(notificationType = TandemNotificationType.TandemPumpSettingsUpdated,
                                                             description)
@@ -1157,7 +1157,7 @@ class TandemMobiPumpPlugin(
             val pumpGlobalsResponse = (pumpStatus.settings!![TandemPumpSettingType.QUICK_BOLUS]) as PumpGlobalsResponse
 
             if (isQuickBolusIncorrectlySet(pumpGlobalsResponse)) {
-                val [success, description] = setQuickBolus()
+                val (success, description) = setQuickBolus()
                 if (success) {
                     changedItems.add(description)
                 } else {
