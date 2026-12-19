@@ -29,6 +29,10 @@ concurrency:
   group: unit-tests-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
