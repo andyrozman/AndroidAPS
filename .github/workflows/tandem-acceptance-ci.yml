@@ -1,0 +1,114 @@
+name: Tandem Acceptance CI
+
+on:
+  workflow_dispatch:
+
+
+concurrency:
+  group: tandem-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tandem-acceptance:
+    if: >-
+      github.ref_name == 'andy_tandem_dev4' ||
+      github.ref_name == 'andy_tandem_dev41'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    env:
+      SCENARIO_PARTS: 1
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Load JDK version
+        run: |
+          JAVA_VERSION=$(jq -r '.default' .github/jdk-map.json)
+          echo "JAVA_VERSION=$JAVA_VERSION" >> "$GITHUB_ENV"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: gradle
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Configure JVM memory
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC -Xss4m
+          org.gradle.workers.max=3
+          kotlin.daemon.jvm.options=-Xmx4g
+          EOF
+          nproc
+          free -g
+
+      - name: Build application and test APKs
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain --no-daemon \
+            :app:assembleFullDebug \
+            :app:assembleFullDebugAndroidTest \
+            2>&1 | tee acceptance-build.log
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Tandem acceptance tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis_playstore
+          arch: x86_64
+          cores: 3
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: >-
+            -no-window
+            -gpu swiftshader_indirect
+            -no-snapshot
+            -noaudio
+            -no-boot-anim
+          script: bash .github/tandem-acceptance-runner.sh
+
+      - name: Aggregate instrumented coverage
+        if: always()
+        run: |
+          ./gradlew --console=plain --no-daemon \
+            jacocoAllDebugReport
+
+      - name: Upload acceptance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tandem-acceptance-results
+          path: |
+            acceptance-build.log
+            acceptance-results/
+            app/build/outputs/code_coverage/
+            build/reports/jacoco/jacocoAllDebugReport/
+          retention-days: 7
+
+      - name: Upload instrumented coverage
+        uses: codecov/codecov-action@v7
+        with:
+          use_oidc: true
+          files: ./build/reports/jacoco/jacocoAllDebugReport/jacocoAllDebugReport.xml
+          flags: instrumented
+          fail_ci_if_error: true
+          verbose: true

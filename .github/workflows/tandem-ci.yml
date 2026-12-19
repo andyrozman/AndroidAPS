@@ -135,21 +135,14 @@ jobs:
         run: ./gradlew --console=plain --no-daemon jacocoAllDebugReport
 
       # Skipped on fork PRs, which have no secrets. See the job-level env above.
-      - name: Upload coverage
-        if: env.CODECOV_TOKEN != ''
+      - name: Upload JVM coverage
         uses: codecov/codecov-action@v7
         with:
+          use_oidc: true
           files: ./build/reports/jacoco/jacocoAllDebugReport/jacocoAllDebugReport.xml
           flags: unit
-          # The merge commit Actions checks out for a pull_request is not the commit Codecov should
-          # attribute this to; without this the upload lands on a commit CircleCI never reports on and
-          # the two halves never merge.
-          override_commit: ${{ github.event.pull_request.head.sha || github.sha }}
-          # True, because an upload that is refused must not pass as success. It is safe to fail on now
-          # in a way it was not before: uploads used to be rejected on every run with "Repository not
-          # found" because the CODECOV_TOKEN secret held a different token from the repository's, and
-          # with that unfixed this flag only produced a permanently red build.
           fail_ci_if_error: true
+          verbose: true
 
       # The real check. The uploader's exit code describes the tool; this describes the outcome, which
       # is the thing worth failing on: does Codecov actually have a report for this commit? It is loud

@@ -1361,7 +1361,7 @@ class TandemMobiPumpPlugin(
                     // came too late. The queue raises no alarm once stop was pressed, so the driver tells the user.
                     aapsLogger.error(TAG, "Bolus could not be stopped: ${detailedBolusInfo.insulin} U of $requestedInsulin U given")
                     val text = rh.gs(TextRef.AndroidRes(R.string.tandem_bolus_not_stopped), detailedBolusInfo.insulin, requestedInsulin)
-                    notificationManager.post(NotificationId.BOLUS_DELIVERY_FAILED, text, sound = AlarmSound.BOLUS_ERROR)
+                    notificationManager.post(NotificationId.TANDEM_BOLUS_DELIVERY_FAILED, text, sound = AlarmSound.BOLUS_ERROR)
                     pumpEnactResultProvider().success(false) //
                         .enacted(true) //
                         .bolusDelivered(detailedBolusInfo.insulin)
