@@ -193,6 +193,16 @@ old item 1 (2026-12-15, see "Other safety points"), the TBR records of the histo
    the history (10 to 15 min on a real Mobi; IOB is low by that bolus until then). The Tandem class reads the history
    after the restart through the hook `readStatusAfterRestart` (new, `open`, in `AbstractPumpScenarioTest`; the
    other pumps keep the plain status read). Still open:
+   - The unit tests pass on CI (2026-12-18): GitHub "Tandem CI" on commit `853068e084` is green (the unit test step,
+     the same tests as `unit-tests.yml` for all modules, took about 39 min). It does not run the scenarios, so it does not
+     close this item. Its coverage upload was skipped: the fork has no `CODECOV_TOKEN` secret.
+   - PR 5693 (commit `b9a125f25a`, 2026-12-19): "Unit tests (JVM)" and iOS pass. CircleCI `build-and-test` (job
+     43196) failed at once with no step run: "Forked prs not allowed to run on OSS projects" (`oss-fork-on-runner`).
+     The job needs the self-hosted runner (`resource_class: nightscout/android`), and CircleCI never runs a PR from a
+     fork there. So every PR from `andyrozman/AndroidAPS` gets this; it is not a test failure. Ways to get the
+     scenario run: a maintainer pushes the branch to `nightscout/AndroidAPS`; or run the scenarios on a temporary
+     emulator (no Collect lines, so `part_seconds` and the CI screen check stay open); or wait for the merge into
+     `dev`, whose next CircleCI run includes Tandem.
    - `part_seconds` in `.circleci/scenario-worker.sh`: add Tandem once CI has run it (from its Collect lines). The
      whole class took about 11.5 min on the local emulator.
    - `TandemUiTest` on CI's screen (320 x 640, 160 dpi): PASS on a local AVD with that screen (API 33; no API 31
@@ -397,14 +407,16 @@ Points checked inside this design (2026-12-10):
   T2: the link is pumpX2, not our own transport. `HistoryRetrieverTest` stays a normal unit test with mocks and is not
   counted as T3.
 - **C CI / coverage:** FAIL. Not in CircleCI, not in `part_seconds`. Unit test coverage of `:pump:tandem` went from
-  3.7 % to 65.7 % of the lines on 2026-12-17 and 2026-12-18 (see "Unit tests and coverage" below); not committed, not seen on Codecov.
+  3.7 % to 65.7 % of the lines on 2026-12-17 and 2026-12-18 (see "Unit tests and coverage" below). Committed in
+  `c82ee62e96`; the unit tests pass on CI with `853068e084` (GitHub "Tandem CI"), but the coverage is not yet on
+  Codecov (no `CODECOV_TOKEN` on the fork).
 - **R Real pump:** not checked (needs a person and a pump).
 
 ### Unit tests and coverage (2026-12-17)
 
 For C. JVM tests only (`:pump:tandem:testDebugUnitTest`): unit tests with mocks, and Compose screen tests on
-Robolectric (see group 2 below); no emulator. Coverage from
-`:pump:tandem:createDebugUnitTestCoverageReport` (JaCoCo, lines). Not committed, not yet seen on Codecov.
+Robolectric (see group 2 below); no emulator. They pass on CI with `853068e084` (2026-12-18). Coverage from
+`:pump:tandem:createDebugUnitTestCoverageReport` (JaCoCo, lines). Not yet seen on Codecov.
 
 - **Whole module:** 423 of 11,525 lines (3.7 %) before, 4,926 of 11,523 (42.7 %) with the unit tests, 7,596 of
   11,564 (65.7 %) with the screen tests (2026-12-18). 836 tests, 0 failures, 1 skipped (overview bug 4, see below).
