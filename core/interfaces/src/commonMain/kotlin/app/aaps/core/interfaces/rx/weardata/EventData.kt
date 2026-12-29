@@ -196,6 +196,13 @@ sealed class EventData : Event() {
     @Serializable
     data class RunningModeRequest(val timeStamp: Long) : EventData()
 
+    /**
+     * The temp target picker of the watch opened. The phone answers with [TempTargetPresetList] and a [Status],
+     * so the picker shows the presets and the target as they are now.
+     */
+    @Serializable
+    data class TempTargetPresetRequest(val timeStamp: Long) : EventData()
+
     @Serializable
     data class RunningModeSelected(val timeStamp: Long, val index: Int, val duration: Int? = null) : EventData()
 
@@ -232,16 +239,24 @@ sealed class EventData : Event() {
             "STEPS 5min: $steps5min, 10min: $steps10min, 15min: $steps15min, 30min: $steps30min, 60min: $steps60min, 180min: $steps180min at ${Instant.fromEpochMilliseconds(timestamp)} for ${duration / 1000.0}sec $device"
     }
 
+    /**
+     * The watch asks for a temp target. Keep new fields and new commands at the END: the ProtoBuf wire format
+     * numbers them by declaration order.
+     *
+     * @param presetId the id of the phone's preset to start, for [TempTargetCommand.PRESET_ID]. The watch has the
+     * ids from [TempTargetPresetList].
+     */
     @Serializable
     data class ActionTempTargetPreCheck(
         val command: TempTargetCommand,
-        val isMgdl: Boolean = true, val duration: Int = 0, val low: Double = 0.0, val high: Double = 0.0 // manual
+        val isMgdl: Boolean = true, val duration: Int = 0, val low: Double = 0.0, val high: Double = 0.0, // manual
+        val presetId: String = ""
     ) : EventData() {
 
         @Serializable
         enum class TempTargetCommand {
 
-            PRESET_ACTIVITY, PRESET_HYPO, PRESET_EATING, CANCEL, MANUAL
+            PRESET_ACTIVITY, PRESET_HYPO, PRESET_EATING, CANCEL, MANUAL, PRESET_ID
         }
 
     }
@@ -483,7 +498,9 @@ sealed class EventData : Event() {
         val reservoirRangeMax: Double = -1.0,
         // The full length (ms) of the active temp target, so the watch can draw how much of its time is left;
         // -1 = no temp target, or an older sender.
-        val tempTargetTotalDuration: Long = -1L
+        val tempTargetTotalDuration: Long = -1L,
+        // Whether the active scene set the temp target, so the picker can mark it; false from an older sender
+        val tempTargetFromScene: Boolean = false
     ) : EventData(), EventDataSet
 
     @Serializable
@@ -559,6 +576,39 @@ sealed class EventData : Event() {
         ) : EventData()
     }
 
+    /**
+     * The temp target presets of the phone, in the phone's order: the fixed presets first, then the wearer's own.
+     * The watch shows them in its temp target picker and starts one with
+     * [ActionTempTargetPreCheck.TempTargetCommand.PRESET_ID].
+     */
+    @Serializable
+    data class TempTargetPresetList(
+        val entries: ArrayList<PresetEntry>
+    ) : EventData() {
+
+        /**
+         * @param id the preset's id on the phone
+         * @param title the name as the phone shows it
+         * @param target the target in the phone's glucose unit, as a text without the unit
+         * @param durationMinutes how long the temp target runs
+         * @param kind which icon the watch shows
+         */
+        @Serializable
+        data class PresetEntry(
+            val id: String,
+            val title: String,
+            val target: String,
+            val durationMinutes: Int,
+            val kind: Kind = Kind.CUSTOM
+        )
+
+        @Serializable
+        enum class Kind {
+
+            EATING_SOON, ACTIVITY, HYPO, CUSTOM
+        }
+    }
+
     @Serializable
     data class ActionSetCustomWatchface(val customWatchfaceData: CwfData) : EventData()
 
@@ -623,12 +673,12 @@ sealed class EventData : Event() {
         // Master-authored, color-coded confirmation rows (bolus / carbs / eCarbs / temp target / profile switch /
         // running mode): the watch renders these verbatim, the same lines the phone dialog + every client show.
         val lines: List<ConfirmActionLine> = emptyList(),
-        // [deferConfirm] = the commit is a CLIENT→master round-trip (the watch is paired to an AAPSCLIENT, so every
-        // action — bolus/wizard/TT/PS/RM/eCarbs — is relayed and executed on the master): the watch must NOT flash the
-        // local success animation on ✓, but instead show the "contacting master" spinner and wait for the master's real
-        // terminal ([RemoteDelivered] = success, or an error [ConfirmAction]). False = a master-paired watch (executes
-        // locally, no relay) → the watch shows success immediately as before. Set from config.AAPSCLIENT, so it is
-        // role-based, not per-action.
+        // [deferConfirm] = the watch must NOT flash the local success animation on ✓, but instead show the
+        // "contacting master" spinner and wait for the real terminal ([RemoteDelivered] = success, or an error
+        // [ConfirmAction]). The phone sets it for every action that answers with that terminal (bolus/wizard/TT/PS/RM/
+        // eCarbs/scene), on a master and on an AAPSCLIENT: the ✓ of the watch can get lost on its way to the phone,
+        // and on a client the commit is also a round-trip to the master. False = the phone sends no terminal for this
+        // action (fill, user action, or a phone before this rule on a master) → the watch shows success at once.
         val deferConfirm: Boolean = false,
         // Optional wizard calculation breakdown: populated for bolus-wizard and quick-wizard prepares, null for all
         // other actions. The watch shows an extra "Calculations" page before the confirm page when present.
@@ -644,8 +694,9 @@ sealed class EventData : Event() {
     data object ContactingMaster : EventData()
 
     /**
-     * Mobile→Wear: terminal for a deferred (relayed) commit that the master APPLIED — the watch shows its success
-     * animation now (it deferred it on ✓). Only sent on an AAPSCLIENT; a master-paired watch shows success locally.
+     * Mobile→Wear: terminal for a deferred commit that the master APPLIED — the watch shows its success
+     * animation now (it deferred it on ✓). A master sends it when it took the command, an AAPSCLIENT when its master
+     * did. For a bolus this is before the delivery: a pump failure comes later as the delivery alarm.
      */
     @Serializable
     data object RemoteDelivered : EventData()
