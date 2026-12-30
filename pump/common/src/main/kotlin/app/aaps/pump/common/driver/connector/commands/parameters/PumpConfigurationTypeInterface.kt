@@ -1,4 +1,4 @@
-package app.aaps.pump.common.defs
+package app.aaps.pump.common.driver.connector.commands.parameters
 
 interface PumpConfigurationTypeInterface {
 

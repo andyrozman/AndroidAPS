@@ -37,7 +37,7 @@ import dev.zacsweers.metro.SingleIn
 @Inject
 class TandemPumpUtil(
     aapsLogger: AAPSLogger,
-    rxBus: RxBus,
+    val rxBus: RxBus,
     context: Context,
     resourceHelper: ResourceHelper,
     notificationManager: NotificationManager,
@@ -45,7 +45,7 @@ class TandemPumpUtil(
     preferences: Preferences,
     var tandemPumpStatus: TandemPumpStatus,
 
-): PumpUtil(aapsLogger, rxBus, context, resourceHelper, notificationManager, preferences) {
+): PumpUtil(aapsLogger, context, resourceHelper, notificationManager, preferences) {
 
 
     fun getTimeFromPumpAsEpochMillis(pumpTime: Long): Long {

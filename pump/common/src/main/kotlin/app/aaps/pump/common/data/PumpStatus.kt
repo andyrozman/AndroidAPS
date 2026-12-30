@@ -1,7 +1,6 @@
 package app.aaps.pump.common.data
 
 import app.aaps.core.data.pump.defs.PumpType
-import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.pump.common.defs.BolusData
 import app.aaps.pump.common.defs.PumpRunningState
 import app.aaps.pump.common.defs.TempBasalPair

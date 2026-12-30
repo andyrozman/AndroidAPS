@@ -2,8 +2,8 @@ package app.aaps.pump.tandem.common.driver.connector
 
 import android.content.Context
 import app.aaps.pump.common.driver.connector.mgr.PumpConnectionManager
-import app.aaps.pump.common.defs.PumpConfigurationTypeInterface
 import app.aaps.pump.common.driver.connector.commands.data.AdditionalResponseDataInterface
+import app.aaps.pump.common.driver.connector.commands.parameters.PumpConfigurationTypeInterface
 import app.aaps.pump.common.driver.connector.commands.response.DataCommandResponse
 import app.aaps.pump.common.driver.connector.PumpConnectorInterface
 import app.aaps.pump.common.driver.connector.defs.PumpCommandType
@@ -37,11 +37,10 @@ class TandemPumpConnectionManager(
     val tandemPumpStatus: TandemPumpStatus,
     val tandemPumpUtil: TandemPumpUtil,
     aapsLogger: AAPSLogger,
-    rxBus: RxBus,
     context: Context,
     var preferences: Preferences,
     val tandemConnector: TandemPumpConnector
-): PumpConnectionManager(tandemPumpStatus, tandemPumpUtil, aapsLogger, rxBus, context) {
+): PumpConnectionManager(pumpStatus = tandemPumpStatus, pumpUtil = tandemPumpUtil, aapsLogger = aapsLogger, context = context) {
 
 
     override fun connectToPump(): Boolean {

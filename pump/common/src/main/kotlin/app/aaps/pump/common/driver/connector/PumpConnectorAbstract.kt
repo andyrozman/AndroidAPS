@@ -7,10 +7,9 @@ import app.aaps.pump.common.data.BasalProfileDto
 import app.aaps.pump.common.driver.connector.commands.data.FirmwareVersionInterface
 import app.aaps.pump.common.driver.connector.commands.parameters.PumpHistoryFilterInterface
 import app.aaps.pump.common.driver.connector.defs.PumpCommandType
-import app.aaps.pump.common.defs.PumpConfigurationTypeInterface
 import app.aaps.pump.common.driver.connector.commands.data.AdditionalResponseDataInterface
 import app.aaps.pump.common.driver.connector.commands.response.DataCommandResponse
-import app.aaps.pump.common.driver.connector.commands.response.ResultCommandResponse
+import app.aaps.pump.common.driver.connector.commands.parameters.PumpConfigurationTypeInterface
 import app.aaps.pump.common.data.PumpTimeDifferenceDto
 import app.aaps.pump.common.defs.BolusData
 import app.aaps.pump.common.defs.TempBasalPair
@@ -20,7 +19,7 @@ abstract class PumpConnectorAbstract(protected var aapsLogger: AAPSLogger
 ) : PumpConnectorInterface {
 
     var unSuccessfulResponse =
-        ResultCommandResponse(PumpCommandType.GetBolus, false, "Command not implemented.")
+        DataCommandResponse<Boolean?>(PumpCommandType.GetBolus, false, "Command not implemented.", false)
 
     var unSuccessfulResponseForSet =
         DataCommandResponse<AdditionalResponseDataInterface?>(PumpCommandType.SetBolus, false, "Command not implemented.", null)
