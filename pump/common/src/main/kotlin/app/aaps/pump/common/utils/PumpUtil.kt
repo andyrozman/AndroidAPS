@@ -5,7 +5,6 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.resources.ResourceHelper
-import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.utils.pump.ByteUtil
 import app.aaps.pump.common.data.DateTimeDto
@@ -14,7 +13,6 @@ import app.aaps.pump.common.defs.PumpDriverState
 import app.aaps.pump.common.defs.PumpErrorType
 import app.aaps.pump.common.driver.connector.commands.data.CustomCommandTypeInterface
 import app.aaps.pump.common.driver.connector.defs.PumpCommandType
-import app.aaps.pump.common.events.EventPumpDriverStateChanged
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
@@ -30,7 +28,6 @@ import java.lang.reflect.Type
 
 open class PumpUtil constructor(
     val aapsLogger: AAPSLogger,
-    val rxBus: RxBus,
     val context: Context,
     val resourceHelper: ResourceHelper,
     val notificationManager: NotificationManager,
@@ -69,7 +66,6 @@ open class PumpUtil constructor(
     }
 
 
-
     val errorDetailsFlow = MutableStateFlow<String>("")
     var errorDetails: String
         get() = errorDetailsFlow.value
@@ -79,7 +75,7 @@ open class PumpUtil constructor(
             }
         }
 
-    //private var driverStatusInternal: PumpDriverState
+
     private var pumpCommandType: PumpCommandType? = null
     var gson = GsonBuilder()
         .registerTypeAdapter(DateTime::class.java,
@@ -157,10 +153,9 @@ open class PumpUtil constructor(
             workWithStatusAndCommand(StatusChange.SetError, null, null, error)
         }
 
+
     var customCommandType: CustomCommandTypeInterface? = null
-        // set(value) {
-        //     field = value
-        // }
+
 
     @Synchronized
     fun workWithStatusAndCommand(
@@ -182,7 +177,6 @@ open class PumpUtil constructor(
                 driverStatusInternal = driverStatusIn!!
                 this.pumpCommandType = null
                 //aapsLogger.debug(LTag.PUMP, "SetStatus: DriverStatus: " + driverStatusInternal);
-                //rxBus.send(EventPumpDriverStateChanged(driverStatusInternal))
                 updateCurrentActivity(driverStatusInternal, null)
             }
 
@@ -191,7 +185,6 @@ open class PumpUtil constructor(
             StatusChange.SetCommand -> {
                 driverStatusInternal = driverStatusIn!!
                 this.pumpCommandType = pumpCommandType
-                //rxBus.send(EventPumpDriverStateChanged(driverStatusInternal))
                 updateCurrentActivity(driverStatusInternal, pumpCommandType)
             }
 
@@ -202,8 +195,6 @@ open class PumpUtil constructor(
                 this.pumpCommandType = null
                 driverStatusInternal = PumpDriverState.ErrorCommunicatingWithPump
                 updateCurrentActivity(driverStatusInternal, null, errorTypeInternal)
-                //rxBus.send(EventPumpDriverStateChanged(driverStatusInternal))
-                //updateCurrentActivity(driverStatusInternal)
             }
         }
         return null
@@ -350,13 +341,13 @@ open class PumpUtil constructor(
         if (notificationType.validMinutes==null || notificationType.validMinutes == -1) {
             notificationManager.post(
                 id = notificationType.notificationType,
-                text = resourceHelper.gs(notificationType.resourceId, parameters),
+                text = resourceHelper.gs(notificationType.resourceId, *parameters),
                 level = notificationType.notificationUrgency
             )
         } else {
             notificationManager.post(
                 id = notificationType.notificationType,
-                text = resourceHelper.gs(notificationType.resourceId, parameters),
+                text = resourceHelper.gs(notificationType.resourceId, *parameters),
                 level = notificationType.notificationUrgency,
                 validMinutes = notificationType.validMinutes!!
             )
@@ -367,7 +358,6 @@ open class PumpUtil constructor(
     companion object {
 
         const val MAX_RETRY = 2
-        //private var driverStatus = PumpDriverState.Sleeping
 
         @JvmStatic var driverStatusInternal: PumpDriverState = PumpDriverState.Sleeping
         @JvmStatic private var errorTypeInternal: PumpErrorType? = null

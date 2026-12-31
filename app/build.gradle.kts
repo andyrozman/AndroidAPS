@@ -150,7 +150,8 @@ android {
             ":pump:dana:danar" to "src/androidTestPumps/dana/danar/kotlin",
             ":pump:dana:danars" to "src/androidTestPumps/dana/danars/kotlin",
             ":pump:diaconn" to "src/androidTestPumps/diaconn/kotlin",
-            ":pump:equil" to "src/androidTestPumps/equil/kotlin"
+            ":pump:equil" to "src/androidTestPumps/equil/kotlin",
+            ":pump:tandem" to "src/androidTestPumps/tandem/kotlin"
         )
         listOf("androidTestFull", "androidTestPumpcontrol").forEach { name ->
             findByName(name)?.let { set ->
@@ -226,6 +227,8 @@ dependencies {
     // Rhino is needed by the openAPS adapter test fixtures under app/src/androidTest
     // (these files reference org.mozilla.javascript.* classes directly).
     androidTestImplementation(libs.org.mozilla.rhino)
+    // The Tandem scenarios send pumpX2 requests as the Actions screen does; the driver keeps pumpX2 as implementation.
+    if (rootProject.findProject(":pump:tandem") != null) androidTestImplementation(libs.com.github.jwoglom.pumpx2.android)
 
     debugImplementation(libs.com.squareup.leakcanary.android)
 

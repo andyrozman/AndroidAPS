@@ -247,9 +247,6 @@ fun FillTubingScreen(
         coreCartridgeActionsModel = coreCartridgeActionsModel,
         body = {
             if (isInSiteSelectionMode) {
-                aapsLogger.error(TAG, "In Site Location Wizard Step")
-
-                //SiteLocationWizardStep(host = coreCartridgeActionsModel)
 
                 coreCartridgeActionsModel.setTime()
 
@@ -497,6 +494,10 @@ fun FillTubingScreen(
                                 text = resourceHelper.gs(R.string.ft_btn_restart),
                                 onClick = {
                                     ds.exitFillTubingState.value = null
+                                    // Forget the pump button state of the last try, so the new fill
+                                    // can only be completed after insulin flows again.
+                                    ds.fillTubingState.value = null
+                                    hasDisplayedFlow = false
                                     willRestartFill = false
                                     sendPumpCommands(listOf(EnterFillTubingModeRequest()))
                                 },

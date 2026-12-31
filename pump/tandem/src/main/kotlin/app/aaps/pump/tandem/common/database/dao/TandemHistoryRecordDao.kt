@@ -36,6 +36,22 @@ abstract class TandemHistoryRecordDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract fun save(tandemHistoryRecordEntity: TandemHistoryRecordEntity): Completable
 
+    @Query(""" SELECT * FROM history_records WHERE pumpSerial = :pumpSerial AND entitySubId = :entitySubId AND typeId IN (:typeIds) 
+    ORDER BY sequenceId ASC """)
+    abstract suspend fun findHistoryRecordsBySubIdBlocking(
+        pumpSerial: Int,
+        entitySubId: Int,
+        typeIds: List<Int>
+    ): List<TandemHistoryRecordEntity>
+
+    @Query(""" SELECT * FROM history_records  WHERE pumpSerial = :pumpSerial AND sequenceId < :sequenceId AND typeId IN (:typeIds)
+    ORDER BY sequenceId DESC LIMIT 1 """)
+    abstract suspend fun findPreviousHistoryRecordBlocking(
+        pumpSerial: Int,
+        sequenceId: Long,
+        typeIds: List<Int>
+    ): TandemHistoryRecordEntity?
+
     @Delete
     abstract fun delete(tandemHistoryRecordEntity: TandemHistoryRecordEntity): Completable
 

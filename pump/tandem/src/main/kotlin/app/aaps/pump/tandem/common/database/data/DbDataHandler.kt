@@ -12,6 +12,7 @@ import app.aaps.pump.tandem.common.data.defs.QualifyingEventsRange
 import app.aaps.pump.tandem.common.database.TandemPumpDatabase
 import app.aaps.pump.tandem.common.database.data.defs.DatabaseQueryParameters
 import app.aaps.pump.tandem.common.database.data.dto.TandemHistoryRecordDto
+import app.aaps.pump.tandem.common.database.data.entity.TandemHistoryRecordEntity
 import app.aaps.pump.tandem.common.database.data.entity.TandemQualifyingEventEntity
 import app.aaps.pump.tandem.common.database.data.entity.TandemSiteChangeEntity
 import app.aaps.pump.tandem.common.driver.TandemPumpStatus
@@ -40,6 +41,10 @@ class DbDataHandler(
 
     companion object {
         val TAG = LTag.PUMPCOMM
+
+        const val TEMP_RATE_ACTIVATED_TYPE_ID = 2
+        const val PUMPING_SUSPENDED_TYPE_ID = 11
+        const val PUMPING_RESUMED_TYPE_ID = 12
     }
 
 
@@ -121,6 +126,29 @@ class DbDataHandler(
             .getMaxSequenceIdBlocking(pumpStatus.serialNumber.toInt())
     }
 
+    suspend fun getTbrStartRecord(temporalBasalId: Int): TandemHistoryRecordEntity? {
+        val list =  tandemPumpDatabase.historyRecordDao().findHistoryRecordsBySubIdBlocking(
+            pumpSerial = pumpStatus.serialNumber.toInt(),
+            entitySubId = temporalBasalId,
+            typeIds = listOf(TEMP_RATE_ACTIVATED_TYPE_ID))
+
+        // sorted by sequence number: the newest start with this id (an id can come again after it reached its max)
+        return list.lastOrNull()
+    }
+
+    suspend fun getPreviousSuspendResumeRecord(
+        sequenceId: Long
+    ): TandemHistoryRecordEntity? {
+        return tandemPumpDatabase.historyRecordDao()
+            .findPreviousHistoryRecordBlocking(
+                pumpSerial = pumpStatus.serialNumber.toInt(),
+                sequenceId = sequenceId,
+                typeIds = listOf(
+                    PUMPING_SUSPENDED_TYPE_ID,
+                    PUMPING_RESUMED_TYPE_ID
+                )
+            )
+    }
 
     fun getCurrentQEItemsBlocking(): List<TandemQualifyingEventEntity> {
 
@@ -157,9 +185,9 @@ class DbDataHandler(
 
         when(queryParameters.historyTime) {
             PumpHistoryPeriod.TODAY         -> {
-                gc = GregorianCalendar(gc.get(GregorianCalendar.DAY_OF_MONTH),
+                gc = GregorianCalendar(gc.get(GregorianCalendar.YEAR),
                                        gc.get(GregorianCalendar.MONTH),
-                                       gc.get(GregorianCalendar.YEAR),
+                                       gc.get(GregorianCalendar.DAY_OF_MONTH),
                                        0, 0)
             }
             PumpHistoryPeriod.LAST_HOUR     -> {

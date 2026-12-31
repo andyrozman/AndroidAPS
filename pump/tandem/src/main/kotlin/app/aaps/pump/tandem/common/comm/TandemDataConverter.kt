@@ -1,11 +1,11 @@
 package app.aaps.pump.tandem.common.comm
 
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.TempRateStatusResponse
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.Profile.ProfileValue
 import app.aaps.core.interfaces.pump.defs.determineCorrectBasalSize
-import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.pump.common.data.BasalProfileDto
 import app.aaps.pump.common.defs.BolusData
 import app.aaps.pump.common.defs.BolusStatus
@@ -28,6 +28,8 @@ import com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusDeliveryHistory
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @SingleIn(AppScope::class)
 @Inject
@@ -107,6 +109,28 @@ class TandemDataConverter(
     }
 
 
+    /**
+     * The running TBR with its `tempRateId`, the same id as in `SetTempRateResponse` and the history (seen on a real
+     * Mobi, 2026-12-15: 13404 in both). The duration is in seconds (1800 for 30 min), the start is pump time, as in
+     * the history records.
+     */
+    fun getTempBasalRate(message: TempRateStatusResponse): DataCommandResponse<TempBasalPair?> {
+
+        val tempBasal = TempBasalPair(insulinRate = message.percentage.toDouble(),
+                                      isPercent = true,
+                                      durationMinutes = (message.duration / 60.0).toInt(),
+                                      start = message.startTimeInstant.toEpochMilli())
+
+        tempBasal.isActive = message.active
+        tempBasal.id = message.tempRateId.toLong()
+
+        aapsLogger.info(TAG, "getTempBasalRate (status) [${tempBasal}, id=${tempBasal.id}]")
+
+        return DataCommandResponse(
+            PumpCommandType.GetTemporaryBasal, true, null, if (message.active) tempBasal else null)
+    }
+
+
     fun getBasalProfileResponse(pumpProfileDto: PumpProfileDto): DataCommandResponse<BasalProfileDto?> {
 
         val basalArray: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
@@ -151,6 +175,8 @@ class TandemDataConverter(
 
         val segmentList: ArrayList<IDPSegmentDto> = arrayListOf()
 
+        val profileInsulinDuration = ((profile.iCfg?.dia ?: 5.0) * 60.0).roundToInt()  // if duration is not set (which shouldn't happen, we default to 5)
+
         val basVals = profile.getBasalValues()
 
         for ((index, basVal) in basVals.withIndex()) {
@@ -162,11 +188,12 @@ class TandemDataConverter(
             var basalValue = basVal.value
             basalValue = pumpStatus.pumpType.determineCorrectBasalSize(basalValue)
 
-            idp.profileBasalRate = (basalValue * 1000).toInt()
+            idp.profileBasalRate = (basalValue * 1000).roundToInt()
 
-            idp.profileTargetBG = findCorrectValueInProfile(basVal.timeAsSeconds, profile.getSingleTargetsMgdl()).toInt()
-            idp.profileCarbRatio = (findCorrectValueInProfile(basVal.timeAsSeconds, profile.getIcsValues()) * 1000L).toLong()
-            idp.profileISF = findCorrectValueInProfile(basVal.timeAsSeconds, profile.getIsfsMgdlValues()).toInt()
+            idp.profileTargetBG = findCorrectValueInProfile(basVal.timeAsSeconds, profile.getSingleTargetsMgdl()).roundToInt()
+            idp.profileCarbRatio = (findCorrectValueInProfile(basVal.timeAsSeconds, profile.getIcsValues()) * 1000L).roundToLong()
+            idp.profileISF = findCorrectValueInProfile(basVal.timeAsSeconds, profile.getIsfsMgdlValues()).roundToInt()
+            idp.profileInsulinDuration = profileInsulinDuration
 
             segmentList.add(idp)
 

@@ -50,6 +50,7 @@ import app.aaps.core.ui.compose.pump.StepProgressIndicator
 import app.aaps.core.ui.compose.siteRotation.SiteLocationPicker
 import app.aaps.pump.common.defs.PumpRunningState
 import app.aaps.pump.tandem.R
+import app.aaps.core.ui.R as Rco
 import app.aaps.pump.tandem.common.comm.ui.CoreCartridgeActionsModelInterface
 import app.aaps.pump.tandem.common.comm.ui.CoreCartridgeActionsModelTest
 import app.aaps.pump.tandem.common.driver.LocalTandemDataStore
@@ -58,6 +59,7 @@ import app.aaps.pump.tandem.mobi.ui.actions.setUpPreviewState
 import app.aaps.pump.tandem.mobi.ui.util.DecimalOutlinedText
 import app.aaps.pump.common.test.PreviewAAPSLogger
 import app.aaps.pump.common.test.PreviewResourceHelper
+import app.aaps.pump.tandem.common.data.defs.RefreshData
 import app.aaps.pump.tandem.mobi.ui.util.intervalOf
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.models.InsulinUnit
@@ -84,7 +86,8 @@ fun FillCannulaScreen(
     navigateBack: () -> Unit,
     showHeader: Boolean = true,
     onStepChanged: (Int) -> Unit,
-    coreCartridgeActionsModel: CoreCartridgeActionsModelInterface
+    coreCartridgeActionsModel: CoreCartridgeActionsModelInterface,
+    refreshMainAppData: (RefreshData) -> Unit
 ) {
     val ds = LocalTandemDataStore.current
 
@@ -100,6 +103,8 @@ fun FillCannulaScreen(
     var showExitWithoutResumeDialog by remember { mutableStateOf(false) }
     var isSuspending by remember { mutableStateOf(false) }
     var isResuming by remember { mutableStateOf(false) }
+    var showResumeFailedDialog by remember { mutableStateOf(false) }
+    var isFillSent by remember { mutableStateOf(false) }
     var weAreInStep5 by remember { mutableStateOf(false) }
     var weAreInStep4 by remember { mutableStateOf(false) }
 
@@ -190,14 +195,13 @@ fun FillCannulaScreen(
                     isSuspending = true
                     sendPumpCommand(SuspendPumpingRequest())
                     refreshScope.launch {
-                        repeat(5) {
-                            if (pumpRunningState.value == PumpRunningState.Suspended) {
-                                return@repeat
-                            }
+                        for (attempt in 1..5) {
+                            if (pumpRunningState.value == PumpRunningState.Suspended) break
                             withContext(Dispatchers.IO) { Thread.sleep(1000) }
                             sendPumpCommand(HomeScreenMirrorRequest())
                         }
                         isSuspending = false
+                        refreshMainAppData(RefreshData.PUMP_STATE_CHANGED)
                     }
                 }) { Text(resourceHelper.gs(R.string.ca_btn_suspend_insulin)) }
             },
@@ -220,14 +224,18 @@ fun FillCannulaScreen(
                     isResuming = true
                     sendPumpCommand(ResumePumpingRequest())
                     refreshScope.launch {
-                        repeat(5) {
-                            if (pumpRunningState.value == PumpRunningState.Running) {
-                                return@repeat
-                            }
+                        for (attempt in 1..5) {
+                            if (pumpRunningState.value == PumpRunningState.Running) break
                             withContext(Dispatchers.IO) { Thread.sleep(1000) }
                             sendPumpCommand(HomeScreenMirrorRequest())
                         }
                         isResuming = false
+                        refreshMainAppData(RefreshData.PUMP_STATE_CHANGED)
+                        // Insulin may still be stopped: say so and stay, so the user can try again.
+                        if (pumpRunningState.value != PumpRunningState.Running) {
+                            showResumeFailedDialog = true
+                            return@launch
+                        }
                         ds.completedCartridgeActions.value =
                             (ds.completedCartridgeActions.value ?: emptySet()) +
                                 CompletedCartridgeAction.FILL_CANNULA
@@ -239,6 +247,32 @@ fun FillCannulaScreen(
             dismissButton = {
                 TextButton(onClick = { showResumeDialog = false }) {
                     Text(resourceHelper.gs(R.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    if (showResumeFailedDialog) {
+        AlertDialog(
+            onDismissRequest = { showResumeFailedDialog = false },
+            icon = {
+                Icon(
+                    Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = { Text(resourceHelper.gs(R.string.ca_resume_failed_title)) },
+            text = {
+                Column {
+                    Text(resourceHelper.gs(R.string.ca_resume_failed_no_answer))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(resourceHelper.gs(R.string.ca_resume_failed_contact_support))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showResumeFailedDialog = false }) {
+                    Text(resourceHelper.gs(Rco.string.ok))
                 }
             }
         )
@@ -303,8 +337,7 @@ fun FillCannulaScreen(
         stepIndicator = {
             StepProgressIndicator(
                 currentStep = currentStep,
-                totalSteps = totalSteps //,
-                //resourceHelper = resourceHelper,
+                totalSteps = totalSteps
             )
         },
         notifications = notifications,
@@ -624,15 +657,24 @@ fun FillCannulaScreen(
                         else
                             resourceHelper.gs(R.string.fc_title),
                         onClick = {
-                            refreshScope.launch {
-                                cannulaFillAmount.let {
-                                    if (allowedCannulaFillAmount(it)) {
-                                        sendPumpCommand(FillCannulaRequest(InsulinUnit.from1To1000(it).toInt()))
+                            val amount = cannulaFillAmount
+                            if (!isFillSent && allowedCannulaFillAmount(amount)) {
+                                // One fill per press: the button stays off until the pump reports the fill,
+                                // so a second press cannot send a second fill.
+                                isFillSent = true
+                                sendPumpCommand(FillCannulaRequest(InsulinUnit.from1To1000(amount).toInt()))
+                                refreshScope.launch {
+                                    for (attempt in 1..10) {
+                                        if (ds.fillCannulaState.value != null) break
+                                        withContext(Dispatchers.IO) { Thread.sleep(1000) }
                                     }
+                                    // No answer after 10 s: let the user try again.
+                                    if (ds.fillCannulaState.value == null) isFillSent = false
                                 }
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        loading = isFillSent,
                         enabled = pumpRunningState.value == PumpRunningState.Suspended &&
                             cannulaFillAmount != null &&
                             allowedCannulaFillAmount(cannulaFillAmount) &&
@@ -665,7 +707,8 @@ private fun FillCannulaScreenPreview() {
                 resourceHelper = PreviewResourceHelper(),
                 onStepChanged = {},
                 coreCartridgeActionsModel = CoreCartridgeActionsModelTest(),
-                aapsLogger = PreviewAAPSLogger()
+                aapsLogger = PreviewAAPSLogger(),
+                refreshMainAppData = {}
             )
         }
     }

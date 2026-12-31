@@ -3,6 +3,7 @@ package app.aaps.pump.tandem.common.driver
 import androidx.compose.runtime.compositionLocalOf
 import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.pump.common.defs.PumpRunningState
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.profile.Profile
@@ -10,12 +11,9 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.pump.tandem.common.data.defs.TandemPumpApiVersion
 import app.aaps.pump.common.data.PumpStatus
 import app.aaps.pump.common.defs.BasalProfileStatus
-import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.common.defs.BolusData
-import app.aaps.pump.common.defs.PumpConfigurationTypeInterface
-import app.aaps.pump.common.defs.PumpDriverMode
-import app.aaps.pump.tandem.common.comm.data.DisconnectDataDto
+import app.aaps.pump.common.driver.connector.commands.parameters.PumpConfigurationTypeInterface
 import app.aaps.pump.tandem.common.comm.ui.TandemUIDataStore
 import app.aaps.pump.tandem.common.comm.ui.TandemUiStateWriter
 import app.aaps.pump.tandem.common.data.SemaphoreInfoDto
@@ -91,8 +89,6 @@ class TandemPumpStatus(val rxBus: RxBus,
             semaphoreInfoFlow.value = value
         }
 
-    var pumpDriverMode : PumpDriverMode? = null
-
     var baseBasalRate = 0.0
     var basalProfileStatus = BasalProfileStatus.NotInitialized
     var basalProfile: Profile? = null
@@ -157,25 +153,18 @@ class TandemPumpStatus(val rxBus: RxBus,
     var semaphoreNotifications: Boolean = false
         set(value) {
             field = value
-            semaphoreInfo = SemaphoreInfoDto(value, semaphoreEvents, semaphoreHistory, semaphoreNeedsRefresh)
+            semaphoreInfo = SemaphoreInfoDto(value, semaphoreEvents, semaphoreHistory)
         }
     var semaphoreEvents = false
         set(value) {
             field = value
-            semaphoreInfo = SemaphoreInfoDto(semaphoreNotifications, value, semaphoreHistory, semaphoreNeedsRefresh)
+            semaphoreInfo = SemaphoreInfoDto(semaphoreNotifications, value, semaphoreHistory)
         }
     var semaphoreHistory = false
         set(value) {
             field = value
-            semaphoreInfo = SemaphoreInfoDto(semaphoreNotifications, semaphoreEvents, value, semaphoreNeedsRefresh)
+            semaphoreInfo = SemaphoreInfoDto(semaphoreNotifications, semaphoreEvents, value)
         }
-    var semaphoreNeedsRefresh = false
-        set(value) {
-            field = value
-            semaphoreInfo = SemaphoreInfoDto(semaphoreNotifications, semaphoreEvents, semaphoreHistory, value)
-        }
-
-    var disconnectData: DisconnectDataDto? = null
 
 
     fun initSettings() {
@@ -187,8 +176,7 @@ class TandemPumpStatus(val rxBus: RxBus,
             else -> 300
         }
         batteryRemaining = 0
-        lastConnection = 0L //sp.getLong(TandemPumpConst.Statistics.LastGoodPumpCommunicationTime, 0L)
-        //lastDataTime = lastConnection
+        lastConnection = 0L
     }
 
     fun resetPumpSettings() {
@@ -199,8 +187,30 @@ class TandemPumpStatus(val rxBus: RxBus,
         basalProfile = null
         basalProfileStatus = BasalProfileStatus.NotInitialized
         serialNumber = 0
-        //errorDescription = null
         basalsByHour = null
+        lastBolusData = null
+        settings = null
+
+        featuresV2 = null
+        featuresV1 = null
+        tandemPumpVersion = null
+        tandemAlerts = null
+        tandemAlarms = null
+        tandemLastBolus = null
+        tandemSiteReminder = null
+        apiVersionResponse = null
+
+        currentTempBasalInternal = null
+        preventQueueExecution = false
+        // No pump: the overview shows "not connected", not the old pump's state. The next status read sets it again.
+        pumpRunningState = PumpRunningState.Unknown
+        clearSemaphore()
+    }
+
+    fun clearSemaphore() {
+        semaphoreNotifications = false
+        semaphoreEvents = false
+        semaphoreHistory = false
     }
 
 

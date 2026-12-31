@@ -101,8 +101,8 @@ abstract class AbstractDanaEmulatorUiTest {
         // BLEComm.connect gates on this before it ever reaches the transport.
         instrumentation.uiAutomation.grantRuntimePermission(PKG, Manifest.permission.BLUETOOTH_CONNECT)
         // BlePreCheckHost pops "Application needs bluetooth permission" over the pump screen without this.
-        runCatching { instrumentation.uiAutomation.grantRuntimePermission(PKG, Manifest.permission.BLUETOOTH_SCAN) }
-        runCatching {
+        val _ = runCatching { instrumentation.uiAutomation.grantRuntimePermission(PKG, Manifest.permission.BLUETOOTH_SCAN) }
+        val _ = runCatching {
             instrumentation.uiAutomation.grantRuntimePermission(PKG, "android.permission.POST_NOTIFICATIONS")
         }
 
@@ -128,18 +128,24 @@ abstract class AbstractDanaEmulatorUiTest {
         // deferred emulator callback left in flight keeps talking to the pump into whichever test
         // starts next, whose UI then recomposes under uiautomator and dies with a StaleObjectException
         // (see the same note in DanaRsEmulatorPumpTest). Drain everything before the component dies.
-        runCatching { commandQueue.clear() }
-        runCatching { WorkManager.getInstance(instrumentation.targetContext).cancelAllWork() }
+        val _ = runCatching { commandQueue.clear() }
+        val _ = runCatching { WorkManager.getInstance(instrumentation.targetContext).cancelAllWork() }
         tearDownPump()
         // A pump stays elected, as it does for a user who turns a driver off. With the category empty
         // the next wake of the queue reaches `activePlugin.activePump` in `CommandExecutor.drainOnce`,
         // which resolves the pump before it looks at whether there is anything to do, and that read is
         // the "No pump selected" assertion. Same reason as in `PumpScenario.stopDriver`.
-        runCatching {
+        val _ = runCatching {
             runBlocking {
                 commandQueue.withHold("dana ui: test end", VIRTUAL_PUMP_HOLD) {
                     pluginStore.getSpecificPluginsListByInterface(VirtualPump::class).firstOrNull()
                         ?.setPluginEnabledAwaiting(PluginType.PUMP, true)
+                    // TODO (Dana owner): turning Virtual Pump on does not make it the active pump. Without the line
+                    //  below `activePump` of this graph stays the stopped Dana driver, and the status read Virtual Pump
+                    //  queues 6 s after its start ("Pump driver changed") can run on that driver during the next test.
+                    //  `PumpScenario.stopDriver` has this fix (found with the Tandem tests, 2026-12-13). Not tested here.
+                    //  To use it, add `import kotlinx.coroutines.joinAll`.
+                    // pluginStore.verifySelectionInCategories().joinAll()
                 }
             }
         }
@@ -314,7 +320,7 @@ abstract class AbstractDanaEmulatorUiTest {
         // The sheet animates in/out, so the node can invalidate between find and press — swallow the
         // stale hit and let waitForOverview's loop retry rather than fail the whole test on it. (Seen
         // only under package-run load; harmless in isolation.)
-        runCatching { if (device.findObject(byDesc("Close sheet")) != null) device.pressBack() }
+        val _ = runCatching { if (device.findObject(byDesc("Close sheet")) != null) device.pressBack() }
     }
 
     /**
@@ -507,7 +513,7 @@ abstract class AbstractDanaEmulatorUiTest {
     }
 
     protected fun logScreen(tag: String) {
-        runCatching {
+        val _ = runCatching {
             val items = device.findObjects(By.pkg(PKG)).mapNotNull { o ->
                 val txt = runCatching { o.text }.getOrNull()?.takeIf { it.isNotBlank() }
                 val desc = runCatching { o.contentDescription }.getOrNull()?.takeIf { it.isNotBlank() }

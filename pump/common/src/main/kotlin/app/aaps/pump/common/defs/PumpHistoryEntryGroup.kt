@@ -53,7 +53,7 @@ enum class PumpHistoryEntryGroup(val resourceId: Int,
     companion object {
 
         @JvmStatic private var translatedList: MutableList<PumpHistoryEntryGroup>? = null
-        @JvmStatic var filteredEntries: MutableList<PumpHistoryEntryGroup> = mutableListOf()
+        @JvmStatic var filteredEntries: List<PumpHistoryEntryGroup> = mutableListOf()
 
         fun doTranslation(rh: ResourceHelper) {
             if (translatedList != null) return
@@ -82,13 +82,16 @@ enum class PumpHistoryEntryGroup(val resourceId: Int,
             return outList
         }
 
-
-
         fun filterByGroupConfig(groupConfig: PumpTypeGroupConfig) {
-            for (entry in entries) {
-                if (entry.pumpTypeGroupConfig==PumpTypeGroupConfig.All || entry.pumpTypeGroupConfig==groupConfig) {
-                    this.filteredEntries.add(entry)
-                }
+            this.filteredEntries = groupsFor(groupConfig)
+        }
+
+
+        fun groupsFor(pumpTypeGroupConfig: PumpTypeGroupConfig = PumpTypeGroupConfig.All): List<PumpHistoryEntryGroup> {
+            return if (pumpTypeGroupConfig == PumpTypeGroupConfig.All) {
+                entries.filter { it.pumpTypeGroupConfig == PumpTypeGroupConfig.All }
+            } else {
+                entries.filter { it.pumpTypeGroupConfig == PumpTypeGroupConfig.All || it.pumpTypeGroupConfig == pumpTypeGroupConfig }
             }
         }
     }

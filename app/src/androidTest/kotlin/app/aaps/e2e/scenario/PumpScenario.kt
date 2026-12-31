@@ -47,6 +47,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -64,7 +65,7 @@ import kotlin.time.Duration.Companion.seconds
  * - one bolus record for each bolus, with the amount the pump gave ([checkBolusRecords])
  * - a bolus the user stopped raises no alarm ([checkNoAlarm])
  * - the temp basal AAPS has is the one the pump runs ([checkTempBasal])
- * - the link closes when the queue is empty ([checkLinkClosed])
+ * - the link closes when the queue is empty ([checkLinkClosed]), unless the driver keeps it open by design
  * - a status read does not repeat itself ([checkNoBurst])
  *
  * The emulator runs fast unless the run is started with `-e emulatorSpeed real`: shorter actions, never a faster clock.
@@ -128,9 +129,9 @@ class PumpScenario(private val pump: PumpUnderTest) {
      * The user selects the virtual pump in the config builder, and later this pump again. It goes the way of the config
      * builder, with no hold of the queue: the new pump is enabled before the old one is disabled, so a pump is always
      * elected. Not the same as [reloadDriver]: for [away] another pump is the active one, and this driver is stopped.
-     * The emulated pump goes on with what it runs the whole time.
+     * The emulated pump goes on with what it runs the whole time. [whileAway] runs while this driver is stopped.
      */
-    fun switchPumpAwayAndBack(away: Long = SWITCH_AWAY_MS) {
+    fun switchPumpAwayAndBack(away: Long = SWITCH_AWAY_MS, whileAway: () -> Unit = {}) {
         val plugin = testGraphs.activePlugin.activePumpInternal as PluginBase
         val virtual = checkNotNull(testGraphs.activePlugin.getSpecificPluginsListByInterface(VirtualPump::class).firstOrNull()) { "No virtual pump" }
         testGraphs.configBuilder.performPluginSwitch(virtual, true, PluginType.PUMP)
@@ -138,6 +139,8 @@ class PumpScenario(private val pump: PumpUnderTest) {
         val driverPackage = plugin.javaClass.packageName
         awaitTrue("the services of ${pump.pluginName} are stopped", SERVICE_STOP_TIMEOUT) { runningServices().none { it.startsWith(driverPackage) } }
 
+        // What happens on the pump while this driver is stopped, as in another app that uses the pump meanwhile.
+        whileAway()
         SystemClock.sleep(away)
 
         testGraphs.configBuilder.performPluginSwitch(plugin, true, PluginType.PUMP)
@@ -193,13 +196,13 @@ class PumpScenario(private val pump: PumpUnderTest) {
     fun tearDown() {
         if (killed) return
         scope.cancel()
-        runCatching { commandQueue.clear() }
+        val _ = runCatching { commandQueue.clear() }
         // The clear leaves a running command running. Stopped under it, the driver connects again for it and writes its
         // pump into the settings of the next test, which then starts as paired: its driver reads status in the middle of
         // the pairing, and the pairing hung (seen with Equil).
-        runCatching { awaitQueueIdle(QUEUE_END_TIMEOUT) }
-        runCatching { WorkManager.getInstance(instrumentation.targetContext).cancelAllWork() }
-        runCatching { testGraphs.activePlugin.activePump.disconnect("test end") }
+        val _ = runCatching { awaitQueueIdle(QUEUE_END_TIMEOUT) }
+        val _ = runCatching { WorkManager.getInstance(instrumentation.targetContext).cancelAllWork() }
+        val _ = runCatching { testGraphs.activePlugin.activePump.disconnect("test end") }
         if (appStarted) stopDriver()
         EmulatedOptions.enabled = emptySet()
         clearAppSettings(instrumentation.targetContext)
@@ -219,11 +222,15 @@ class PumpScenario(private val pump: PumpUnderTest) {
         // anything to do. That read is the "No pump selected" assertion, and the loop reported it to
         // Crashlytics from every test run. The app is never in that state; the test must not be either.
         val virtual = testGraphs.activePlugin.getSpecificPluginsListByInterface(VirtualPump::class).firstOrNull()
-        runCatching {
+        val _ = runCatching {
             runBlocking {
                 commandQueue.withHold("scenario: test end", RELOAD_HOLD) {
                     plugin.setPluginEnabledAwaiting(PluginType.PUMP, false)
                     virtual?.setPluginEnabledAwaiting(PluginType.PUMP, true)
+                    // Elect the pump again, as ConfigBuilder does after a switch. Without it `activePump` of this
+                    // graph stays the stopped driver, and the status read Virtual Pump queues 6 s after its start
+                    // ("Pump driver changed") ran on that driver during the next test.
+                    testGraphs.activePlugin.verifySelectionInCategories().joinAll()
                 }
             }
         }
@@ -653,8 +660,9 @@ class PumpScenario(private val pump: PumpUnderTest) {
         }
     }
 
-    /** The queue closes the link when it has nothing more to do. */
+    /** The queue closes the link when it has nothing more to do. Not for a driver that keeps it open, see [PumpUnderTest.keepsLinkOpen]. */
     fun checkLinkClosed() {
+        if (pump.keepsLinkOpen) return
         awaitTrue("the link closes when the queue is empty", LINK_TIMEOUT) { !control.state().linkUp }
     }
 
@@ -721,9 +729,9 @@ class PumpScenario(private val pump: PumpUnderTest) {
     private fun grantPermissions() {
         val automation = instrumentation.uiAutomation
         val pkg = instrumentation.targetContext.packageName
-        runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_CONNECT) }
-        runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_SCAN) }
-        runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.POST_NOTIFICATIONS) }
+        val _ = runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_CONNECT) }
+        val _ = runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.BLUETOOTH_SCAN) }
+        val _ = runCatching { automation.grantRuntimePermission(pkg, Manifest.permission.POST_NOTIFICATIONS) }
     }
 
     private fun seedConfiguredApp() {

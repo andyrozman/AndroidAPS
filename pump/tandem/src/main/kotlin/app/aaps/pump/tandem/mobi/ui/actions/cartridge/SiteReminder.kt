@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.aaps.core.interfaces.logging.AAPSLogger
@@ -56,10 +58,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Locale
 import app.aaps.core.ui.R as Rco
 
 @Composable
@@ -77,7 +77,7 @@ fun SiteReminder(innerPadding: PaddingValues = PaddingValues(),
     var pickedDate by remember { mutableStateOf(LocalDate.now()) }
     var pickedTime by remember { mutableStateOf(LocalTime.now()) }
     val currentDate = LocalDate.now()
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
 
     val formaterDate = remember(locale) {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(locale)
@@ -273,10 +273,11 @@ fun SiteReminder(innerPadding: PaddingValues = PaddingValues(),
                     Button(onClick = {
                         hasChanged = false
 
+                        // Use the time zone offset of the reminder date, not of today, so a summer time
+                        // change between now and the reminder does not move it by one hour.
                         val ldt = LocalDateTime.of(pickedDate, pickedTime)
-                        val offsetNow: ZoneOffset = ZoneId.systemDefault().rules.getOffset(Instant.now())
 
-                        ds.reminderDateTime.value = ldt.toInstant(offsetNow).toEpochMilli()
+                        ds.reminderDateTime.value = ldt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                         ds.reminderDateTimeUpdated.value = true
 
                         refreshMainAppData(RefreshData.REMINDER_CHANGED)

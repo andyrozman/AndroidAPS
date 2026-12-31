@@ -29,7 +29,6 @@ import app.aaps.core.ui.compose.pump.PumpInfoGroup
 import app.aaps.core.ui.compose.pump.PumpInfoInterface
 import app.aaps.pump.common.defs.BasalProfileStatus
 import app.aaps.pump.common.defs.BolusData
-import app.aaps.pump.common.defs.PumpDriverMode
 import app.aaps.pump.common.defs.PumpRunningState
 import app.aaps.pump.common.defs.TempBasalPair
 import app.aaps.pump.tandem.R
@@ -209,6 +208,8 @@ class MobiOverviewViewModel(
 
     override fun onCleared() {
         scope.cancel()
+        // The preference observers run on ioScope: without this they live on after the screen is gone.
+        ioScope.cancel()
     }
 
 
@@ -339,10 +340,7 @@ class MobiOverviewViewModel(
 
         var infoGroup = PumpInfoGroup()
 
-        val firmwareString = if (tandemPumpStatus.pumpDriverMode == PumpDriverMode.Demo) {
-            rh.gs(R.string.pump_firmware_demo)
-        } else {
-            if (tandemPumpStatus.tandemPumpFirmware.isClosedLoopPossible) {
+        val firmwareString = if (tandemPumpStatus.tandemPumpFirmware.isClosedLoopPossible) {
                 tandemPumpStatus.tandemPumpFirmware.description
             } else {
                 if (tandemPumpStatus.tandemPumpFirmware==TandemPumpApiVersion.Unknown)
@@ -350,7 +348,7 @@ class MobiOverviewViewModel(
                 else
                     rh.gs(R.string.pump_firmware_open_loop_only, tandemPumpStatus.tandemPumpFirmware.description)
             }
-        }
+
 
 
         //  1. Pump Firmware
@@ -518,7 +516,6 @@ class MobiOverviewViewModel(
         else
             batteryText.value = "${batteryPercent}%"
 
-        batteryText.value = "${batteryPercent}%"
         batteryStatus.value = when {
             batteryPercent == null -> StatusLevel.NORMAL
             batteryPercent <= 20   -> StatusLevel.CRITICAL

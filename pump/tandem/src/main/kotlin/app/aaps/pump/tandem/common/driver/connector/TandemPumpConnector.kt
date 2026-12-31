@@ -1,6 +1,7 @@
 package app.aaps.pump.tandem.common.driver.connector
 
-import android.content.Context
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.TempRateStatusResponse
+import com.jwoglom.pumpx2.pump.messages.request.currentStatus.TempRateStatusRequest
 import app.aaps.core.data.model.BS
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -10,35 +11,30 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpInsulin
-// import app.aaps.core.interfaces.rx.events.EventOverviewBolusProgress
-// import app.aaps.core.interfaces.rx.events.EventOverviewBolusStopDeliveryEnabled
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.interfaces.pump.defs.determineCorrectBolusSize
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
-import app.aaps.pump.common.R
 import app.aaps.pump.common.data.BasalProfileDto
 import app.aaps.pump.common.data.PumpTimeDifferenceDto
 import app.aaps.pump.common.defs.BolusData
 import app.aaps.pump.common.defs.BolusType
-import app.aaps.pump.common.defs.PumpConfigurationTypeInterface
 import app.aaps.pump.common.defs.PumpDriverState
 import app.aaps.pump.common.defs.PumpRunningState
-import app.aaps.pump.common.defs.PumpUpdateFragmentType
 import app.aaps.pump.common.defs.TempBasalPair
-import app.aaps.pump.common.driver.connector.PumpDummyConnector
+import app.aaps.pump.common.driver.connector.PumpConnectorAbstract
 import app.aaps.pump.common.driver.connector.commands.data.AdditionalResponseDataInterface
 import app.aaps.pump.common.driver.connector.commands.data.CustomCommandTypeInterface
 import app.aaps.pump.common.driver.connector.commands.data.FirmwareVersionInterface
+import app.aaps.pump.common.driver.connector.commands.parameters.PumpConfigurationTypeInterface
 import app.aaps.pump.common.driver.connector.commands.parameters.PumpHistoryFilterInterface
 import app.aaps.pump.common.driver.connector.commands.response.DataCommandResponse
 import app.aaps.pump.common.driver.connector.defs.PumpCommandType
-import app.aaps.pump.common.events.EventPumpFragmentValuesChanged
+import app.aaps.pump.common.utils.fromEpochMilliseconds
+import app.aaps.pump.common.utils.now
 import app.aaps.pump.common.R as Rpc
 import app.aaps.pump.tandem.common.comm.TandemPumpCommunicationManager
+import app.aaps.pump.tandem.common.comm.link.TandemLinkFactory
 import app.aaps.pump.tandem.common.comm.TandemDataConverter
-import app.aaps.pump.tandem.common.comm.maint.TandemConnectionFixer
-import app.aaps.pump.tandem.common.data.IDPSegmentDto
-import app.aaps.pump.tandem.common.data.PumpProfileDto
 import app.aaps.pump.tandem.common.data.defs.QuickBolusType
 import app.aaps.pump.tandem.common.data.defs.TandemCommandType
 import app.aaps.pump.tandem.common.data.defs.TandemNotificationType
@@ -48,6 +44,7 @@ import app.aaps.pump.tandem.common.driver.TandemPumpStatus
 import app.aaps.pump.tandem.common.driver.connector.def.TandemCustomCommand.*
 import app.aaps.pump.tandem.common.driver.connector.def.ControlCommandResponse
 import app.aaps.pump.tandem.common.driver.connector.def.TandemCustomCommand
+import app.aaps.pump.tandem.common.driver.connector.helpers.TandemProfileManagement
 import app.aaps.pump.tandem.common.driver.connector.response.AlarmStatusDto
 import app.aaps.pump.tandem.common.driver.connector.response.AlertStatusDto
 import app.aaps.pump.tandem.common.driver.connector.response.HomeScreenMirrorDto
@@ -56,26 +53,19 @@ import app.aaps.pump.tandem.common.driver.connector.response.MalfunctionStatusDt
 import app.aaps.pump.tandem.common.driver.connector.response.PumpGlobalsDto
 import app.aaps.pump.tandem.common.driver.connector.response.PumpVersionDto
 import app.aaps.pump.tandem.common.keys.TandemStringPreferenceKey
-import app.aaps.pump.tandem.common.util.PumpX2L
 import app.aaps.pump.tandem.common.util.TandemPumpUtil
-import com.jwoglom.pumpx2.pump.PumpState
-import com.jwoglom.pumpx2.pump.bluetooth.TandemConfig
 import com.jwoglom.pumpx2.pump.messages.Message
 import com.jwoglom.pumpx2.pump.messages.models.InsulinUnit
 import com.jwoglom.pumpx2.pump.messages.models.NotificationBundle
-import com.jwoglom.pumpx2.pump.messages.models.PairingCodeType
 import com.jwoglom.pumpx2.pump.messages.models.StatusMessage
 import com.jwoglom.pumpx2.pump.messages.request.control.BolusPermissionRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.CancelBolusRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.ChangeControlIQSettingsRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.ChangeTimeDateRequest
-import com.jwoglom.pumpx2.pump.messages.request.control.CreateIDPRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.DismissNotificationRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.InitiateBolusRequest
-import com.jwoglom.pumpx2.pump.messages.request.control.SetIDPSegmentRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.SetMaxBasalLimitRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.SetMaxBolusLimitRequest
-import com.jwoglom.pumpx2.pump.messages.request.control.SetPumpSoundsRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.SetQuickBolusSettingsRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.SetTempRateRequest
 import com.jwoglom.pumpx2.pump.messages.request.control.StopTempRateRequest
@@ -89,12 +79,9 @@ import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CurrentBatteryV2Re
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.CurrentBolusStatusRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.GlobalMaxBolusSettingsRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.HomeScreenMirrorRequest
-import com.jwoglom.pumpx2.pump.messages.request.currentStatus.IDPSegmentRequest
-import com.jwoglom.pumpx2.pump.messages.request.currentStatus.IDPSettingsRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.InsulinStatusRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.LastBolusStatusV2Request
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.MalfunctionStatusRequest
-import com.jwoglom.pumpx2.pump.messages.request.currentStatus.ProfileStatusRequest
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.PumpFeaturesV1Request
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.PumpFeaturesV2Request
 import com.jwoglom.pumpx2.pump.messages.request.currentStatus.PumpGlobalsRequest
@@ -105,13 +92,10 @@ import com.jwoglom.pumpx2.pump.messages.response.ErrorResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.BolusPermissionResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.CancelBolusResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.ChangeControlIQSettingsResponse
-import com.jwoglom.pumpx2.pump.messages.response.control.CreateIDPResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.DismissNotificationResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.InitiateBolusResponse
-import com.jwoglom.pumpx2.pump.messages.response.control.SetIDPSegmentResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.SetMaxBasalLimitResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.SetMaxBolusLimitResponse
-import com.jwoglom.pumpx2.pump.messages.response.control.SetPumpSoundsResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.SetQuickBolusSettingsResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.SetTempRateResponse
 import com.jwoglom.pumpx2.pump.messages.response.control.StopTempRateResponse
@@ -125,13 +109,9 @@ import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBatteryAbs
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBolusStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.GlobalMaxBolusSettingsResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.HomeScreenMirrorResponse
-import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSegmentResponse
-import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSegmentResponse.IDPSegmentStatus
-import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSettingsResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.InsulinStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBolusStatusV2Response
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.MalfunctionBitmaskStatusResponse
-import com.jwoglom.pumpx2.pump.messages.response.currentStatus.ProfileStatusResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.PumpFeaturesV1Response
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.PumpFeaturesV2Response
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.PumpGlobalsResponse
@@ -144,33 +124,48 @@ import org.joda.time.DateTime
 import java.time.Instant
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.datetime.LocalDateTime
+import kotlin.math.roundToLong
 
 /**
  * All commands that will be supported need to be implemented here (look at PumpConnectorInterface), and they also need
  * to be added to supportedCommandsList.
  *
- * Any command will be used from TandemPumpConnectionManager, if its not used there, then it doesn't need to be
+ * Any command will be used from TandemPumpConnectionManager, if it is not used there, then it doesn't need to be
  * implemented.
  */
 @SingleIn(AppScope::class)
 @Inject
 class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
-                          var context: Context,
                           var tandemPumpUtil: TandemPumpUtil,
                           var rxBus: RxBus,
                           var resourceHelper: ResourceHelper,
                           var preferences: Preferences,
                           aapsLogger: AAPSLogger,
-                          val pumpX2L: PumpX2L,
                           private var tandemDataConverter: TandemDataConverter,
-                          var bolusProgressData: BolusProgressData
-): PumpDummyConnector(tandemPumpStatus, tandemPumpUtil, aapsLogger) {
+                          var bolusProgressData: BolusProgressData,
+                          private val linkFactory: TandemLinkFactory,
+                          val tandemProfileManagement: TandemProfileManagement
+): PumpConnectorAbstract(aapsLogger = aapsLogger) {
 
     private var tandemPumpCommunicationManager: TandemPumpCommunicationManager? = null
     var btAddressUsed: String? = null
 
     companion object {
         private var TAG = LTag.PUMPCOMM
+
+        /** Stop polling a bolus after this long with no answer from the pump (pumpX2 also sends its own calls). */
+        private const val NO_ANSWER_LIMIT_MS = 30_000L
+        /** Stop polling when the bolus was not seen running in this time. */
+        private const val NOT_STARTED_LIMIT_MS = 30_000L
+        /** How often the last bolus is read while the pump does not show our bolus running. */
+        private const val START_CHECK_INTERVAL_MS = 2_000L
+        /** How often the last bolus is read after the poll, and the wait between the reads. */
+        private const val LAST_BOLUS_READS = 3
+        private const val LAST_BOLUS_READ_INTERVAL_MS = 1_000L
+        /** About the slowest delivery seen (28.7 s per unit), with some margin. */
+        private const val BOLUS_MS_PER_UNIT = 30_000.0
+        private const val BOLUS_MARGIN_MS = 60_000L
     }
 
 
@@ -205,25 +200,20 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
                 btAddressUsed = null
             }
 
-            PumpState.enableActionsAffectingInsulinDelivery()
-
-            val cfg = TandemConfig()
-                .withFilterToBluetoothMac(newBtAddress)
-                .withPairingCodeType(TandemPumpUtil.PAIRING_CODE_TYPE)
-
             this.tandemPumpCommunicationManager = TandemPumpCommunicationManager(
-                context = context,
                 aapsLogger = aapsLogger,
                 pumpUtil = tandemPumpUtil,
                 pumpStatus = tandemPumpStatus,
-                pumpConfig = cfg,
                 rxBus = rxBus,
                 preferences = preferences,
                 resourceHelper = resourceHelper,
-                timberTree = pumpX2L
+                address = newBtAddress,
+                linkFactory = linkFactory
             )
             this.btAddressUsed = newBtAddress
             tandemPumpStatus.pumpAddress = newBtAddress
+
+            tandemProfileManagement.setupProfileManager(this.tandemPumpCommunicationManager!!, this)
         }
 
         return getCommunicationManager()!!.connect()
@@ -231,7 +221,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     }
 
 
-    override fun disconnectFromPump(): Boolean {
+    override fun disconnectFromPump(dispose: Boolean): Boolean {
         aapsLogger.info(TAG, "disconnectFromPump")
 
         val c = getCommunicationManager()
@@ -240,15 +230,25 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
             "disconnectFromPump: start [manager=${c != null}, driverStatus=${tandemPumpUtil.driverStatus}, " +
                 "preventReconnect=${tandemPumpUtil.preventReconnect}]"
         )
+        btAddressUsed = null
+
+        // c.disconnect() goes through forceResetBluetoothHandler(), which sets preventReconnect = true.
+        // On dispose (the service is destroyed) that latch must not survive into the next start, so the
+        // reset runs after the teardown, and also when an earlier teardown already released the manager.
+        val result = c?.disconnect() ?: false
         if (c == null) {
             aapsLogger.warn(TAG, "disconnectFromPump: nothing to do, communication manager already destroyed")
-            return false
         }
-        val result = c.disconnect()
+        if (dispose) {
+            tandemPumpUtil.preventReconnect = false
+            bolusId = 0
+            activeBolusData = null
+        }
+
         // Release the cached manager/address so the next connect builds a fresh one.
         // Without this, a subsequent wizard-driven re-pair reuses the torn-down instance.
         tandemPumpCommunicationManager = null
-        btAddressUsed = null
+
         aapsLogger.info(
             TAG,
             "disconnectFromPump: done, result=$result, preventReconnect=${tandemPumpUtil.preventReconnect}"
@@ -261,7 +261,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val version = tandemPumpUtil.getStringPreferenceOrDefaultOrNull(
             TandemStringPreferenceKey.PumpApiVersion, null)
 
-        aapsLogger.info(TAG, "retrieveFirmwareVersion result: ${version}")
+        aapsLogger.info(TAG, "retrieveFirmwareVersion result: $version")
 
         return DataCommandResponse(
             PumpCommandType.GetFirmwareVersion, true, null, this.tandemPumpStatus.tandemPumpFirmware)
@@ -295,14 +295,14 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
             val settings = tandemPumpUtil.gson.toJson(map)
 
-            aapsLogger.info(TAG, "retrieveConfiguration result: ${settings}")
+            aapsLogger.info(TAG, "retrieveConfiguration result: $settings")
 
             return DataCommandResponse(
                 PumpCommandType.GetSettings, true, null, map
             )
         } catch(ex: Exception) {
             return DataCommandResponse(
-                PumpCommandType.GetSettings, false, "Problem reading settings. Ex: " + ex.toString(), map)
+                PumpCommandType.GetSettings, false, "Problem reading settings. Ex: $ex", map)
         }
     }
 
@@ -310,18 +310,18 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     private fun addToSettings(settingType: TandemPumpSettingType, settingsMap: MutableMap<PumpConfigurationTypeInterface, Any>, message: Message?) {
 
         when(message) {
-            is ControlIQInfoV1Response -> {  settingsMap.put(settingType, message.closedLoopEnabled) }
-            is ControlIQInfoV2Response -> {  settingsMap.put(settingType, message.closedLoopEnabled) }
-            is BasalLimitSettingsResponse -> {  settingsMap.put(settingType, message.basalLimit)  }
-            is GlobalMaxBolusSettingsResponse -> {  settingsMap.put(settingType, message.maxBolus) }
-            is BasalIQStatusResponse  -> {  settingsMap.put(settingType, message.basalIQStatusState)  }
-            is PumpGlobalsResponse    -> {  settingsMap.put(settingType, message) }
+            is ControlIQInfoV1Response -> {  settingsMap[settingType] = message.closedLoopEnabled }
+            is ControlIQInfoV2Response -> {  settingsMap[settingType] = message.closedLoopEnabled }
+            is BasalLimitSettingsResponse -> {  settingsMap[settingType] = message.basalLimit  }
+            is GlobalMaxBolusSettingsResponse -> {  settingsMap[settingType] = message.maxBolus }
+            is BasalIQStatusResponse  -> {  settingsMap[settingType] = message.basalIQStatusState  }
+            is PumpGlobalsResponse    -> {  settingsMap[settingType] = message }
             is PumpFeaturesV2Response -> {
-                settingsMap.put(settingType, pumpUtil.gson.toJson(message))
+                settingsMap[settingType] = tandemPumpUtil.gson.toJson(message)
                 tandemPumpStatus.featuresV2 = message
             }
             is PumpFeaturesV1Response -> {
-                settingsMap.put(settingType, pumpUtil.gson.toJson(message))
+                settingsMap[settingType] = tandemPumpUtil.gson.toJson(message)
                 tandemPumpStatus.featuresV1 = message
             }
             is ErrorResponse          -> {
@@ -369,7 +369,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
     override fun getPumpHistory(): DataCommandResponse<List<Any>?> {
         // NOTE: pump history will be handled through HistoryRetriever
-        return DataCommandResponse<List<Any>?>(
+        return DataCommandResponse(
             PumpCommandType.GetHistory, false, "Command not implemented.", null)
     }
 
@@ -377,48 +377,25 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     var bolusId = 0
     var activeBolusData : BolusData? = null
 
+    /** No bolus was started: the overview must not show one. */
+    private fun clearActiveBolus() {
+        activeBolusData = null
+        tandemPumpStatus.activeBolusData = null
+    }
+
     override fun sendBolus(detailedBolusInfo: DetailedBolusInfo): DataCommandResponse<BolusData?> {
 
-        // TODO Bolus handling for current bolus seems to have changed, extend this method with activeBolus updating
+        val bolusAmount = tandemPumpStatus.pumpType.determineCorrectBolusSize(detailedBolusInfo.insulin)
 
-        // 1. send BolusPermissionRequest(), get BolusPermissionResponse() which contains a bolusId
-        // 2. send InitiateBolusRequest() with:
-        //
-        // @param totalVolume      the amount of insulin to be delivered, in milliunits. Use {@link com.jwoglom.pumpx2.pump.messages.models.InsulinUnit#from1To1000}.
-        // * @param bolusID          the bolus ID returned from {@link com.jwoglom.pumpx2.pump.messages.response.control.BolusPermissionResponse}
-        // * @param bolusTypeBitmask the bitmask of bolus type. Use {@link com.jwoglom.pumpx2.pump.messages.response.historyLog.BolusDeliveryHistoryLog.BolusType#toBitmask(BolusDeliveryHistoryLog.BolusType...)}
-        // * @param foodVolume       the amount of insulin attributed within metadata from food (carbs; optional)
-        // * @param correctionVolume the amount of insulin attributed within metadata from a correction (optional)
-        // * @param bolusCarbs       the number of carbs attributed within metadata (optional)
-        // * @param bolusBG          the current BG attributed within metadata, if overridden from the current CGM reading (optional)
-        // * @param bolusIOB         the current IOB attributed within metadata (optional)
-        //
-        //
-        // 3. get InitiateBolusResponse() which is a StatusMessage that if successful, means the bolus is starting to be delivered
-        // 4. periodically send CurrentBolusStatusRequest() which returns CurrentBolusStatusResponse() and will contain a CurrentBolusStatus of REQUESTING for a bit until it then switches to DELIVERING
-        // 5. when bolus status switches to ALREADY_DELIVERED_OR_INVALID, then you can call LastBolusStatusV2Request() and should see the same bolus id referenced and the amount which was delivered. if anything else goes wrong (like an occlusion) you'll get a pump alarm
-
-        // bolusProgressData.start(insulin = detailedBolusInfo.insulin,
-        //                         isSMB = detailedBolusInfo.bolusType == BS.Type.SMB,
-        //                         isPriming = false)
-
-        // TODO logs change or remove
-
-        activeBolusData = BolusData(amountImmediateRequested = detailedBolusInfo.insulin,
+        activeBolusData = BolusData(amountImmediateRequested = bolusAmount,
                                     amountImmediateDelivered = 0.0,
                                     bolusType = if (detailedBolusInfo.bolusType==BS.Type.SMB) BolusType.NORMAL_SMB else BolusType.NORMAL
                                     )
 
-        pumpStatus.activeBolusData = activeBolusData
-
-        // EventOverviewBolusProgress.t = EventOverviewBolusProgress.Treatment(insulin = 0.0,
-        //                                                                     carbs = 0,
-        //                                                                     isSMB = detailedBolusInfo.bolusType === BS.Type.SMB,
-        //                                                                     id = detailedBolusInfo.id)
+        tandemPumpStatus.activeBolusData = activeBolusData
 
         sendBolusEvent(bolusEvent = TandemBolusEvent.Initiating,
-                       fullAmount = detailedBolusInfo.insulin,
-                       id = detailedBolusInfo.id)
+                       fullAmount = detailedBolusInfo.insulin)
 
         val permissionResponseMessage: BolusPermissionResponse? = getCommunicationManager()?.sendCommand(
             BolusPermissionRequest()
@@ -428,6 +405,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
         if (permissionResponseMessage==null) {
             aapsLogger.error(TAG, "BolusPermissionResponse was not received." )
+            clearActiveBolus()
 
             return DataCommandResponse(
                 PumpCommandType.SetBolus, false,
@@ -438,6 +416,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
         if (!permissionResponseMessage.isStatusOK) {
             aapsLogger.error(TAG, "BolusPermissionResponse status is not ok, with reason: ${permissionResponseMessage.nackReason.name}." )
+            clearActiveBolus()
 
             return DataCommandResponse(
                 PumpCommandType.SetBolus, false,
@@ -446,12 +425,18 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
             )
         }
 
-        bolusId = permissionResponseMessage.bolusId
+        // Kept apart from the shared bolusId: cancelBolus clears that one, and the pump's last bolus is compared
+        // with this one at the end.
+        val startedBolusId = permissionResponseMessage.bolusId
+        bolusId = startedBolusId
 
-        val volume = (detailedBolusInfo.insulin * 1000).toLong() // no decimals
+        val volume = (bolusAmount * 1000).roundToLong() // no decimals
         val bolusCarbs = 0
 
-        val bolusRequest = InitiateBolusRequest(volume, permissionResponseMessage.bolusId,
+        // The bolus ends here at the latest: the delivery time (about 30 s per unit) and a margin.
+        val deadline = System.currentTimeMillis() + BOLUS_MARGIN_MS + (bolusAmount * BOLUS_MS_PER_UNIT).roundToLong()
+
+        val bolusRequest = InitiateBolusRequest(volume, startedBolusId,
                                                 BolusDeliveryHistoryLog.BolusType.NOW.mask(),
                                                 0, 0,
                                                 bolusCarbs, 0, 0)
@@ -460,145 +445,230 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
             bolusRequest
         ) as InitiateBolusResponse?
 
+        val initiated: Boolean
+
         if (bolusRequestResponse==null) {
-            aapsLogger.error(TAG, "InitiateBolusResponse was not received." )
+            // The pump may have started the bolus, so we must ask it, not report a failure.
+            aapsLogger.error(TAG, "InitiateBolusResponse was not received. Asking the pump if bolus $startedBolusId was started.")
+            initiated = false
+        } else {
+            aapsLogger.debug(TAG, "BolusRequest: $bolusRequest and response: $bolusRequestResponse")
 
-            return DataCommandResponse(
-                PumpCommandType.SetBolus, false,
-                "Error getting response from sending InitiateBolusResponse: null",
-                null
-            )
+            if (!bolusRequestResponse.wasBolusInitiated()) {
+                aapsLogger.error(TAG, "InitiateBolusResponse status was not ok, bolus was not started: status: ${bolusRequestResponse.statusType.name}." )
+                bolusId = 0
+                tandemPumpStatus.activeBolusData = null
+
+                return DataCommandResponse(
+                    PumpCommandType.SetBolus, false,
+                    "InitiateBolusResponse status was not ok, bolus was not started: status: ${bolusRequestResponse.statusType.name}.",
+                    null
+                )
+            }
+            initiated = true
         }
-
-        aapsLogger.debug(TAG, "BolusRequest: $bolusRequest and response: $bolusRequestResponse")
 
         sendBolusEvent(bolusEvent = TandemBolusEvent.Preparing,
-                       fullAmount = detailedBolusInfo.insulin,
-                       id = detailedBolusInfo.id)
+                       fullAmount = detailedBolusInfo.insulin)
+
+        pollBolusUntilDone(startedBolusId, detailedBolusInfo.insulin, deadline)
+
+        val result = settleBolus(startedBolusId, bolusAmount, detailedBolusInfo.insulin, initiated, deadline)
+        bolusId = 0
+        return result
+    }
 
 
-        if (!bolusRequestResponse.wasBolusInitiated()) {
-            aapsLogger.error(TAG, "InitiateBolusResponse status was not ok, bolus was not started: status: ${bolusRequestResponse.statusType.name}." )
+    /**
+     * Polls `CurrentBolusStatusRequest` until the pump reports our bolus as done. It also returns when the pump
+     * does not answer for [NO_ANSWER_LIMIT_MS], when the bolus did not start within [NOT_STARTED_LIMIT_MS], or
+     * at the deadline. The caller then asks the pump with `settleBolus` what was given.
+     */
+    private fun pollBolusUntilDone(startedBolusId: Int, fullAmount: Double, deadline: Long) {
 
-            return DataCommandResponse(
-                PumpCommandType.SetBolus, false,
-                "InitiateBolusResponse status was not ok, bolus was not started: status: ${bolusRequestResponse.statusType.name}.",
-                null
-            )
-        }
-
-        var finished = false
-        var bolusStatusResponse: CurrentBolusStatusResponse? = null
-        var bolusStartTime: Long = System.currentTimeMillis()
+        val pollStartTime: Long = System.currentTimeMillis()
+        var lastAnswerTime = pollStartTime
+        var lastStartCheckTime = pollStartTime
         var deliveryStartTime: Long? = null
         var startedRequesting = false
-        var startedDelivering = false
+        var bolusSeen = false
 
-        val maxBolus = detailedBolusInfo.insulin - 0.01
+        val maxBolus = fullAmount - 0.01
 
-        while (!finished) {
+        while (true) {
 
             Thread.sleep(500)
 
-            bolusStatusResponse = getCommunicationManager()
+            val now = System.currentTimeMillis()
+
+            if (now > deadline) {
+                aapsLogger.warn(TAG, "Bolus $startedBolusId: not done at the deadline, stop polling.")
+                return
+            }
+
+            val bolusStatusResponse = getCommunicationManager()
                 ?.sendCommand(CurrentBolusStatusRequest()) as CurrentBolusStatusResponse?
 
             if (bolusStatusResponse==null) {
                 aapsLogger.warn(TAG, "No response for CurrentBolusStatusResponse")
-                val elapsedSeconds = (System.currentTimeMillis() - bolusStartTime) / 1000
-                if (elapsedSeconds >= 30) {
-                    return DataCommandResponse(
-                        PumpCommandType.SetBolus, false,
-                        "Never received BolusStatusResponse",
-                        null
-                    )
+                if (now - lastAnswerTime >= NO_ANSWER_LIMIT_MS) {
+                    aapsLogger.warn(TAG, "Bolus $startedBolusId: no answer for ${NO_ANSWER_LIMIT_MS / 1000} s, stop polling.")
+                    return
                 }
-            } else {
-
-                aapsLogger.warn(TAG, "Bolus Status Response:  ${bolusStatusResponse.status}")
-
-                if (bolusStatusResponse.status== CurrentBolusStatusResponse.CurrentBolusStatus.ALREADY_DELIVERED_OR_INVALID) {
-                    if (startedDelivering && deliveryStartTime != null) {
-                        aapsLogger.error(TAG, "Bolus delivered: " + getJsonStringFromObject(bolusStatusResponse))
-                        finished = true
-                        val deliveryTimeSec = ((System.currentTimeMillis() - deliveryStartTime) / 1000).toInt()
-                        val totalTimeSec = ((System.currentTimeMillis() - bolusStartTime) / 1000).toInt()
-                        aapsLogger.error(TAG, "Bolus: amount=${detailedBolusInfo.insulin}, bolusId=$bolusId, deliveryTimeSec=${deliveryTimeSec} totalTimeSec=${totalTimeSec}")
-                        bolusId = 0
-                        sendBolusEvent(bolusEvent = TandemBolusEvent.DeliveryDone)
-                    } else {
-                        val elapsedSeconds = (System.currentTimeMillis() - bolusStartTime) / 1000
-                        if (elapsedSeconds >= 30) {
-                            return DataCommandResponse(
-                                PumpCommandType.SetBolus, false,
-                                "Never received BolusStatusResponse",
-                                null
-                            )
-                        }
-                    }
-                } else {
-                    //aapsLogger.error(TAG, "Bolus status: ${bolusStatusResponse.status.name}")
-                    if (bolusStatusResponse.status == CurrentBolusStatusResponse.CurrentBolusStatus.REQUESTING) {
-                        if (!startedRequesting) {
-                            startedRequesting = true
-                            sendBolusEvent(bolusEvent = TandemBolusEvent.Requesting)
-                        }
-
-                    } else if (bolusStatusResponse.status == CurrentBolusStatusResponse.CurrentBolusStatus.DELIVERING) {
-
-                        if (!startedDelivering) {
-                            bolusProgressData.enableStopDelivery(enabled = true)
-                            startedDelivering = true
-                        }
-
-                        if (deliveryStartTime==null) {
-                            deliveryStartTime = System.currentTimeMillis()
-                            aapsLogger.error(TAG, "Bolus status: ${bolusStatusResponse.status.name}")
-                        } else {
-                            val bolusTimeSec = ((System.currentTimeMillis() - deliveryStartTime)/1000).toInt()
-                            val avgRateUnder10u = 28.745858684009523
-                            val avgRateOver10u = 11.200233479381131
-                            val rateForBolus = when {
-                                detailedBolusInfo.insulin >= 10 -> avgRateOver10u
-                                else -> avgRateUnder10u
-                            }
-
-                            val bolusAmount = (bolusTimeSec / rateForBolus)
-
-                            if (bolusAmount > maxBolus) {
-                                aapsLogger.error(TAG, "Bolus Delivering: Max $maxBolus U")
-                                sendBolusEvent(bolusEvent = TandemBolusEvent.Delivering, amountBolus = maxBolus, fullAmount = detailedBolusInfo.insulin)
-                            } else {
-                                aapsLogger.error(TAG, "Bolus Delivering: $bolusAmount U")
-                                sendBolusEvent(bolusEvent = TandemBolusEvent.Delivering, amountBolus = bolusAmount, fullAmount = detailedBolusInfo.insulin)
-                            }
-                        }
-                    } else {
-                        aapsLogger.error(TAG, "Bolus status unknown: ${bolusStatusResponse.status.name}")
-                    }
-                }
+                continue
             }
 
+            lastAnswerTime = now
+
+            aapsLogger.warn(TAG, "Bolus Status Response:  ${bolusStatusResponse.status}")
+
+            // A status id this code does not know gives null; it goes to the else branch.
+            val status: CurrentBolusStatusResponse.CurrentBolusStatus? = bolusStatusResponse.status
+
+            when (status) {
+                CurrentBolusStatusResponse.CurrentBolusStatus.ALREADY_DELIVERED_OR_INVALID -> {
+                    if (bolusSeen) {
+                        val totalTimeSec = ((now - pollStartTime) / 1000).toInt()
+                        aapsLogger.info(TAG, "Bolus delivered: amount=$fullAmount, bolusId=$startedBolusId, totalTimeSec=$totalTimeSec")
+                        return
+                    }
+
+                    // The pump may not have started our bolus yet, or it went from REQUESTING to done between
+                    // two polls. The last bolus tells which (every 2 s, not on each poll).
+                    if (now - lastStartCheckTime >= START_CHECK_INTERVAL_MS) {
+                        lastStartCheckTime = now
+                        val lastBolus = getBolus()
+                        if (lastBolus.isSuccess && lastBolus.value?.bolusId == startedBolusId.toLong()) {
+                            aapsLogger.info(TAG, "Bolus $startedBolusId: done, DELIVERING was not seen.")
+                            return
+                        }
+                    }
+
+                    if (now - pollStartTime >= NOT_STARTED_LIMIT_MS) {
+                        aapsLogger.warn(TAG, "Bolus $startedBolusId: not seen running in ${NOT_STARTED_LIMIT_MS / 1000} s, stop polling.")
+                        return
+                    }
+                }
+
+                CurrentBolusStatusResponse.CurrentBolusStatus.REQUESTING -> {
+                    bolusSeen = true
+                    if (!startedRequesting) {
+                        startedRequesting = true
+                        sendBolusEvent(bolusEvent = TandemBolusEvent.Requesting)
+                    }
+                }
+
+                CurrentBolusStatusResponse.CurrentBolusStatus.DELIVERING -> {
+                    bolusSeen = true
+
+                    if (deliveryStartTime==null) {
+                        bolusProgressData.enableStopDelivery(enabled = true)
+                        deliveryStartTime = now
+                        aapsLogger.debug(TAG, "Bolus status: ${bolusStatusResponse.status.name}")
+                    } else {
+                        val bolusTimeSec = ((now - deliveryStartTime) / 1000).toInt()
+                        val avgRateUnder10u = 28.745858684009523
+                        val avgRateOver10u = 11.200233479381131
+                        val rateForBolus = when {
+                            fullAmount >= 10 -> avgRateOver10u
+                            else -> avgRateUnder10u
+                        }
+
+                        val bolusAmount = (bolusTimeSec / rateForBolus)
+
+                        if (bolusAmount > maxBolus) {
+                            aapsLogger.debug(TAG, "Bolus Delivering: Max $maxBolus U")
+                            sendBolusEvent(bolusEvent = TandemBolusEvent.Delivering, amountBolus = maxBolus, fullAmount = fullAmount)
+                        } else {
+                            aapsLogger.debug(TAG, "Bolus Delivering: $bolusAmount U")
+                            sendBolusEvent(bolusEvent = TandemBolusEvent.Delivering, amountBolus = bolusAmount, fullAmount = fullAmount)
+                        }
+                    }
+                }
+
+                else -> {
+                    aapsLogger.debug(TAG, "Bolus status unknown: ${status?.name ?: "id ${bolusStatusResponse.statusId}"}")
+                }
+            }
+        }
+    }
+
+
+    /**
+     * Asks the pump what happened to our bolus, after the poll ended in any way.
+     *
+     * 1. If the bolus still runs, poll again.
+     * 2. Read the last bolus (`LastBolusStatusV2Request`) up to [LAST_BOLUS_READS] times. Our bolus id there
+     *    gives the real amount.
+     * 3. If the pump answered and the bolus was never started, it is not given. In every other case it is
+     *    counted with the full amount, so no second bolus is given on top of it. The user is told, and the
+     *    history read corrects the amount later (its record has the same pump id).
+     */
+    private fun settleBolus(startedBolusId: Int,
+                            requested: Double,
+                            fullAmount: Double,
+                            initiated: Boolean,
+                            deadline: Long): DataCommandResponse<BolusData?> {
+
+        val current = getCommunicationManager()
+            ?.sendCommand(CurrentBolusStatusRequest()) as CurrentBolusStatusResponse?
+
+        var pumpAnswered = current != null
+
+        if (current != null &&
+            current.bolusId == startedBolusId &&
+            current.status != CurrentBolusStatusResponse.CurrentBolusStatus.ALREADY_DELIVERED_OR_INVALID) {
+            aapsLogger.info(TAG, "Bolus $startedBolusId still runs (${current.status}), poll again.")
+            pollBolusUntilDone(startedBolusId, fullAmount, deadline)
         }
 
-        // when CurrentBolusStatusResponse comes back as delivered, we don't have
-        // any bolus details, so we just read the latest bolus which just occurred
-        val bolusDataCommandResponse = getBolus()
+        for (read in 1..LAST_BOLUS_READS) {
+            val lastBolus = getBolus()
 
-        if (bolusDataCommandResponse.isSuccess) {
-            this.tandemPumpStatus.tandemLastBolus = bolusDataCommandResponse.value
-        } else {
-            aapsLogger.error(TAG, "Couldn't get latest bolus, after bolus was delivered")
+            if (lastBolus.isSuccess) {
+                pumpAnswered = true
+                if (lastBolus.value?.bolusId == startedBolusId.toLong()) {
+                    this.tandemPumpStatus.tandemLastBolus = lastBolus.value
+                    sendBolusEvent(bolusEvent = TandemBolusEvent.DeliveryDone)
+                    return lastBolus
+                }
+                aapsLogger.warn(TAG, "Bolus $startedBolusId: the last bolus on the pump is ${lastBolus.value?.bolusId} (read $read of $LAST_BOLUS_READS)")
+            } else {
+                aapsLogger.warn(TAG, "Bolus $startedBolusId: the last bolus could not be read (read $read of $LAST_BOLUS_READS)")
+            }
+
+            if (read < LAST_BOLUS_READS) {
+                Thread.sleep(LAST_BOLUS_READ_INTERVAL_MS)
+            }
         }
 
-        return bolusDataCommandResponse
+        if (!initiated && pumpAnswered) {
+            aapsLogger.error(TAG, "Bolus $startedBolusId was not started: the pump answers and does not have it.")
+            tandemPumpStatus.activeBolusData = null
+            return DataCommandResponse(
+                PumpCommandType.SetBolus, false,
+                "Bolus was not started (InitiateBolusResponse was lost and the pump does not have the bolus).",
+                null
+            )
+        }
+
+        aapsLogger.error(TAG, "Bolus $startedBolusId could not be confirmed (initiated=$initiated, pumpAnswered=$pumpAnswered). Counted as given: $requested U.")
+        tandemPumpUtil.sendNotification(TandemNotificationType.TandemBolusNotConfirmed)
+        sendBolusEvent(bolusEvent = TandemBolusEvent.DeliveryDone)
+
+        return DataCommandResponse(
+            PumpCommandType.SetBolus, true, null,
+            BolusData(amountImmediateRequested = requested,
+                      amountImmediateDelivered = requested,
+                      fullyDelivered = true,
+                      bolusId = startedBolusId.toLong())
+        )
     }
 
 
     fun sendBolusEvent(bolusEvent: TandemBolusEvent,
                        amountBolus: Double = 0.0,
-                       fullAmount: Double = 0.0,
-                       id : Long? = null) {
+                       fullAmount: Double = 0.0) {
 
         var amountBolus2 = amountBolus
 
@@ -615,18 +685,18 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
                 // active bolus display
                 activeBolusData!!.amountImmediateDelivered = amountBolus2
-                pumpStatus.activeBolusData = activeBolusData
+                tandemPumpStatus.activeBolusData = activeBolusData
 
                 bolusProgressData.updateProgress(delivered = PumpInsulin(cU = amountBolus2))
             }
             TandemBolusEvent.DeliveryDone -> {
-                pumpStatus.activeBolusData = null
+                tandemPumpStatus.activeBolusData = null
 
                 bolusProgressData.updateProgress(percent = 100, status = TextRef.AndroidRes(Rpc.string.bolus_finished_post_bolus))
             }
         }
 
-        aapsLogger.info(TAG, "TandemBolusEvent: eventType=${bolusEvent}, delivered=${amountBolus2}")
+        aapsLogger.debug(TAG, "TandemBolusEvent: eventType=${bolusEvent}, delivered=${amountBolus2}")
 
     }
 
@@ -660,7 +730,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
 
     fun getJsonStringFromObject(obj: Any) : String {
-        return pumpUtil.gson.toJson(obj)
+        return tandemPumpUtil.gson.toJson(obj)
     }
 
 
@@ -730,6 +800,19 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
         aapsLogger.info(LTag.PUMPCOMM, "retrieveTemporaryBasal")
 
+        // TempRateStatusRequest gives the TBR with its tempRateId (a real Mobi answers it, seen 2026-12-15).
+        val statusData: DataCommandResponse<TempBasalPair?> = sendAndReceivePumpData(
+            PumpCommandType.GetTemporaryBasal,
+            TempRateStatusRequest())
+        {  rawContent -> tandemDataConverter.getTempBasalRate(rawContent as TempRateStatusResponse) }
+
+        if (statusData.isSuccess) {
+            return statusData
+        }
+
+        // No answer: TempRateRequest gives the TBR without its id.
+        aapsLogger.warn(LTag.PUMPCOMM, "retrieveTemporaryBasal - no answer to TempRateStatusRequest, reading TempRateRequest")
+
         val responseData: DataCommandResponse<TempBasalPair?> = sendAndReceivePumpData(
             PumpCommandType.GetTemporaryBasal,
             TempRateRequest())
@@ -754,7 +837,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
         if (responseMessage!=null) {
 
-            aapsLogger.info(TAG, "TBR: setTempBasalRate [duration=${duration},amount=${value},id=${responseMessage.tempRateId}]: isSuccess=${responseMessage.isStatusOK}")
+            aapsLogger.info(TAG, "setTempBasalRate [duration=${duration},amount=${value},id=${responseMessage.tempRateId}]: isSuccess=${responseMessage.isStatusOK}")
 
             val tbr = TempBasalPair(insulinRate = value.toDouble(),
                                     isPercent = true,
@@ -806,32 +889,9 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     }
 
 
-    fun executeSimpleSetCommand(requestMessage: Message,
-                                pumpCommandType: PumpCommandType,
-                                operation: String): DataCommandResponse<AdditionalResponseDataInterface?> {
-
-        val responseMessage: StatusMessage? = getCommunicationManager()
-            ?.sendCommand(requestMessage) as StatusMessage?
-
-        return if (responseMessage!=null) {
-            DataCommandResponse(
-                pumpCommandType, responseMessage.isStatusOK,
-                if (responseMessage.isStatusOK) null else "Error sending $operation: status=${responseMessage.status}",
-                null
-            )
-        } else {
-            DataCommandResponse(
-                PumpCommandType.SetTemporaryBasal, false,
-                "Error getting response from sending $operation: null",
-                null
-            )
-        }
-    }
-
-
     override fun retrieveBasalProfile(): DataCommandResponse<BasalProfileDto?> {
 
-        val pumpProfileDto = getBasalProfileInternal()
+        val pumpProfileDto = tandemProfileManagement.getActiveBasalProfile()
 
         if (pumpProfileDto.success) {
             val basalProfileResponse = tandemDataConverter.getBasalProfileResponse(pumpProfileDto)
@@ -843,355 +903,45 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     }
 
 
-    fun getBasalProfileInternal(): PumpProfileDto {
-
-        aapsLogger.info(LTag.PUMPCOMM, "getBasalProfileInternal - getBasal Profile from Pump")
-
-        val pumpProfileDto: PumpProfileDto = getInitialBasalProfileConfiguration()
-
-        if (!pumpProfileDto.success || pumpProfileDto.isNewScenario) {
-            return pumpProfileDto
-        }
-
-        val numberOfSegments = pumpProfileDto.idpSettingsResponse!!.numberOfProfileSegments
-
-        aapsLogger.debug(LTag.PUMPCOMM, "IDPSettings has $numberOfSegments segments.")
-
-        var responseMessage : Message?
-        var responseText : String?
-        val idpId = pumpProfileDto.activeIdpId!!
-
-        for (i in 0..numberOfSegments-1) {
-
-            aapsLogger.debug(LTag.PUMPCOMM, "IDPSegmentRequest [idpId=$idpId, segmentIndex=$i]")
-
-            responseMessage = getCommunicationManager()
-                ?.sendCommand(IDPSegmentRequest(idpId, i))
-
-            responseText = checkResponse(responseMessage, "IDPSegmentRequest [idpId=${idpId}, segmentNumber=${i}]")
-
-            if (responseText!=null) {
-                pumpProfileDto.success = false
-                pumpProfileDto.errorDescription = responseText
-                return pumpProfileDto
-            } else {
-                val rspMsg = responseMessage as IDPSegmentResponse
-                pumpProfileDto.mapSegments.put(i, rspMsg)
+    fun checkResponse(responseMessage: Message?, description: String): String? {
+        return when (responseMessage) {
+            null             -> {
+                val responseText = "Response for $description was null (timeout or some other problem)."
+                aapsLogger.error(TAG, responseText)
+                responseText
             }
-        }
 
-        val gsonText = pumpUtil.gson.toJson(pumpProfileDto);
-
-        aapsLogger.debug(LTag.PUMPCOMM, "PumpProfileDto: $gsonText")
-
-        return pumpProfileDto
-    }
-
-
-    private fun checkResponse(responseMessage: Message?, description: String): String? {
-        return if (responseMessage==null || responseMessage is ErrorResponse) {
-            val responseText = if (responseMessage==null) {
-                "Response for $description was null (timeout or some other problem)."
-            } else {
+            is ErrorResponse -> {
                 val errorResponse: ErrorResponse = responseMessage
-                "Received Error Response: ${errorResponse.errorCode.name} on ${description}."
+                val responseText = "Received Error Response: ${errorResponse.errorCode.name} on ${description}."
+                aapsLogger.error(TAG, responseText)
+                responseText
             }
 
-            aapsLogger.error(TAG, responseText)
+            is StatusMessage if !responseMessage.isStatusOK -> {
+                val responseText = "Operation was not successful on ${description}."
+                aapsLogger.error(TAG, responseText)
+                responseText
+            }
 
-            responseText
-        } else {
-            null
+            else                                            -> {
+                null
+            }
         }
     }
 
 
-    fun getInitialBasalProfileConfiguration(): PumpProfileDto {
-
-        var responseMessage: Message? = getCommunicationManager()
-            ?.sendCommand(ProfileStatusRequest())
-
-        var responseText = checkResponse(responseMessage, "ProfileStatusRequest")
-
-        val pumpProfileDto = PumpProfileDto()
-
-        if (responseText!=null) {
-            pumpProfileDto.success = false
-            pumpProfileDto.errorDescription = responseText
-            return pumpProfileDto
-        }
-
-        pumpProfileDto.profileStatusResponse = responseMessage as ProfileStatusResponse
-
-        val idpId = pumpProfileDto.profileStatusResponse!!.idpSlot0Id
-
-        pumpProfileDto.activeIdpId = idpId
-
-        aapsLogger.debug(TAG, "IdpId of idpSlot0Id: $idpId")
-
-        if (idpId==-1) {
-            aapsLogger.info(TAG, "No profiles exists on pump, NEW scenario needs to run")
-            pumpProfileDto.isNewScenario = true
-            return pumpProfileDto
-        }
-
-        responseMessage = getCommunicationManager()
-            ?.sendCommand(IDPSettingsRequest(idpId))
-
-        responseText = checkResponse(responseMessage, "IDPSettingsRequest (idpId=${idpId}")
-
-        if (responseText!=null) {
-            pumpProfileDto.success = false
-            pumpProfileDto.errorDescription = responseText
-            return pumpProfileDto
-        }
-
-        pumpProfileDto.idpSettingsResponse = responseMessage as IDPSettingsResponse
-
-        return pumpProfileDto
-
-    }
-
-
-    val idpStatusId = IDPSegmentStatus.toBitmask(IDPSegmentStatus.BASAL_RATE,
-                                                 IDPSegmentStatus.START_TIME,
-                                                 IDPSegmentStatus.CARB_RATIO,
-                                                 IDPSegmentStatus.TARGET_BG,
-                                                 IDPSegmentStatus.CORRECTION_FACTOR)
-
-    // TODO(jwoglom): use IDPManager which handles some of these complexities
     override fun sendBasalProfile(profile: Profile): DataCommandResponse<Boolean?> {
-
-        aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile")
-
-        if (!TandemPumpApiVersion.isMobi(this.tandemPumpStatus.tandemPumpFirmware)) {
-            aapsLogger.warn(LTag.PUMPCOMM, "Running on TandemApiVersion that doesn't support sendBasalProfile, running open loop.")
-            return super.sendBasalProfile(profile)
-        }
-
-        aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - getBasal Profile from Pump")
-
-        val pumpProfileDto = getBasalProfileInternal()
-
-        if (!pumpProfileDto.success) {
-            aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile: ERROR:  NOT SUCCESS - ${pumpProfileDto.errorDescription}")
-
-            return DataCommandResponse(PumpCommandType.SetBasalProfile, false, pumpProfileDto.errorDescription, null)
-        }
-
-        val idpSegments = tandemDataConverter.getIDPSegmentsFromProfile(profile)
-
-        if (idpSegments.size> TandemPumpUtil.MAX_BOLUS_SEGMENTS) {
-            aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile - You have more than ${TandemPumpUtil.MAX_BOLUS_SEGMENTS} basal segments. Profile must be adjusted to have only ${TandemPumpUtil.MAX_BOLUS_SEGMENTS} segments. Last valid segment (${TandemPumpUtil.MAX_BOLUS_SEGMENTS}) will be extended over remaining time.")
-            tandemPumpUtil.sendNotification(TandemNotificationType.TandemBasalProfileError);
-        }
-
-        val gsonText = pumpUtil.gson.toJson(idpSegments)
-        aapsLogger.debug(LTag.PUMPCOMM, "sendBasalProfile - Converted segments: $gsonText")
-
-        var responseText : String?
-        var success = false
-
-        if (pumpProfileDto.isNewScenario) {
-
-            aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - NEW Scenario - Create Initial IDP")
-
-            val createIDPRequest = CreateIDPRequest("AAPS Profile",
-                                                  idpSegments[0].profileCarbRatio.toInt(),
-                                                  idpSegments[0].profileBasalRate,
-                                                  idpSegments[0].profileTargetBG,
-                                                  idpSegments[0].profileISF,
-                                                  (profile.iCfg?.dia?.toInt() ?: 0) * 60,
-                                                  0) // for AAPS profile we are setting this to 0
-
-            val responseMessage = getCommunicationManager()?.sendCommand(createIDPRequest) as CreateIDPResponse?
-
-            responseText = checkResponse(responseMessage, "sendBasalProfile - NEW Scenario - Create Initial IDP")
-
-            if (responseText!=null || responseMessage == null) {
-                aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile: ERROR: $responseText  - NEW Scenario - Create Initial IDP")
-
-                return DataCommandResponse(PumpCommandType.SetBasalProfile, false, responseText, false)
-            }
-
-            pumpProfileDto.activeIdpId = responseMessage.newIdpId
-
-            success = responseMessage.isStatusOK
-
-            aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - Create Initial IDP - Status: success=$success")
-
-        } else {
-            // delete all segments excepts first one
-            if (pumpProfileDto.mapSegments.size>1) {
-                for (index in (pumpProfileDto.mapSegments.size-1) downTo 1) {
-                    deleteIDPSegment(pumpProfileDto.mapSegments[index]!!, index)
-                }
-            }
-        }
-
-        val idpId = pumpProfileDto.activeIdpId!!
-
-        var segmentCount = idpSegments.size-1
-
-        if (segmentCount>(TandemPumpUtil.MAX_BOLUS_SEGMENTS-1)) {
-            segmentCount = (TandemPumpUtil.MAX_BOLUS_SEGMENTS-1)
-        }
-
-
-        for(index in 0..segmentCount) {
-
-            val operation = if (pumpProfileDto.isNewScenario || index>0)
-                SetIDPSegmentRequest.IDPSegmentOperation.CREATE_SEGMENT
-            else
-                SetIDPSegmentRequest.IDPSegmentOperation.MODIFY_SEGMENT_ID
-
-            if (pumpProfileDto.isNewScenario && index==0) {
-                continue; // if we have new scenario we already created 1st segment when we created profile
-            }
-
-            aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - SetIDPSegmentRequest [index=${index},operation=${operation}]")
-
-            val setSegment = SetIDPSegmentRequest(idpId, 0, 0, operation,
-                                                  idpSegments[index].profileStartTime,
-                                                  idpSegments[index].profileBasalRate,
-                                                  idpSegments[index].profileCarbRatio,
-                                                  idpSegments[index].profileTargetBG,
-                                                  idpSegments[index].profileISF,
-                                                  idpStatusId)
-
-            val responseMessage = getCommunicationManager()?.sendCommand(setSegment) as SetIDPSegmentResponse?
-
-            responseText = checkResponse(responseMessage, "sendBasalProfile - SetIDPSegmentRequest (idpId=${idpId},segmentIndex=$index)")
-
-            if (responseText!=null || responseMessage == null) {
-                aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile: ERROR:  $responseText    SetIDPSegmentRequest [index=${index},operation=$operation]")
-
-                return DataCommandResponse(PumpCommandType.SetBasalProfile, false, responseText, false)
-            }
-
-            success = responseMessage.isStatusOK
-
-            aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - SetIDPSegmentRequest[index=${index},operation=$operation] Status: success=$success")
-
-        }
-
-        return DataCommandResponse(PumpCommandType.SetBasalProfile, success, if (success) null else "Problem setting basal profile.", success)
-    }
-
-
-/*
-    fun sendBasalProfileNew(pumpProfileDto: PumpProfileDto, idpSegments: List<IDPSegmentDto>): DataCommandResponse<Boolean?> {
-
-        aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfileNew")
-
-        // if (!TandemPumpApiVersion.isMobi(this.tandemPumpStatus.tandemPumpFirmware)) {
-        //     aapsLogger.warn(LTag.PUMPCOMM, "Running on TandemApiVersion that doesn't support sendBasalProfile, running open loop.")
-        //     return super.sendBasalProfile(profile)
-        // }
-        //
-        // aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - getBasal Profile from Pump")
-        //
-        // val pumpProfileDto = getBasalProfileInternal()
-        //
-        // if (!pumpProfileDto.success) {
-        //     aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile: ERROR:  NOT SUCCESS - ${pumpProfileDto.errorDescription}")
-        //
-        //     return DataCommandResponse(PumpCommandType.SetBasalProfile, false, pumpProfileDto.errorDescription, null)
-        // }
-        //
-        // val idpSegments = tandemDataConverter.getIDPSegmentsFromProfile(profile)
-        //
-        // if (idpSegments.size>16) {
-        //     aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile - You have more than 16 basal segments. Profile must be adjusted to have only 16 segments. Last valid segment (16) will be extended over remaining time.")
-        //
-        //     val notification = Notification(Notification.TANDEM_BASAL_PROFILE_ERROR, resourceHelper.gs(R.string.tandem_error_profile_only_16_segments), Notification.URGENT, 24*60)
-        //     rxBus.send(EventNewNotification(notification))
-        // }
-        //
-        // val gsonText = pumpUtil.gson.toJson(idpSegments)
-        // aapsLogger.debug(LTag.PUMPCOMM, "sendBasalProfile - Converted segments: $gsonText")
-        //
-        var responseText : String?
-        val idpId = pumpProfileDto.activeIdpId!!
-        var success = false
-
-
-        // create
-
-
-
-        var segmentCount = idpSegments.size-1
-
-        if (segmentCount>15) {
-            segmentCount = 15
-        }
-
-
-        for(index in 0..segmentCount) {
-
-            val operation = SetIDPSegmentRequest.IDPSegmentOperation.CREATE_SEGMENT
-
-            aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - SetIDPSegmentRequest [index=${index},operation=${operation}]")
-
-            val setSegment = SetIDPSegmentRequest(idpId, 0, 0, operation,
-                                                  idpSegments[index].profileStartTime,
-                                                  idpSegments[index].profileBasalRate,
-                                                  idpSegments[index].profileCarbRatio,
-                                                  idpSegments[index].profileTargetBG,
-                                                  idpSegments[index].profileISF,
-                                                  idpStatusId)
-
-            val responseMessage = getCommunicationManager()?.sendCommand(setSegment) as SetIDPSegmentResponse
-
-            responseText = checkResponse(responseMessage, "sendBasalProfile - SetIDPSegmentRequest (idpId=${idpId},segmentIndex=$index)")
-
-            if (responseText!=null || responseMessage == null) {
-                aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile: ERROR:  $responseText    SetIDPSegmentRequest [index=${index},operation=$operation]")
-
-                return DataCommandResponse(PumpCommandType.SetBasalProfile, false, responseText, false)
-            }
-
-            success = responseMessage.isStatusOK
-
-            aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - SetIDPSegmentRequest[index=${index},operation=$operation] Status: success=$success")
-
-        }
-
-        return DataCommandResponse(PumpCommandType.SetBasalProfile, success, if (success) null else "Problem setting basal profile.", success)
-    }
-*/
-
-
-    private fun deleteIDPSegment(idpSegment: IDPSegmentResponse, index: Int): Boolean {
-
-        val setSegment = SetIDPSegmentRequest(idpSegment.idpId, 0, index, SetIDPSegmentRequest.IDPSegmentOperation.DELETE_SEGMENT_ID,
-                                              idpSegment.profileStartTime, idpSegment.profileBasalRate,
-                                              idpSegment.profileCarbRatio, idpSegment.profileTargetBG, idpSegment.profileISF,
-                                              idpStatusId)
-
-        val responseMessage = getCommunicationManager()?.sendCommand(setSegment) as SetIDPSegmentResponse?
-
-        val responseText = checkResponse(responseMessage, "SetIDPSegmentRequest [idpId=${idpSegment.idpId},segmentIndex=$index]")
-
-        if (responseText!=null) {
-            aapsLogger.error(LTag.PUMPCOMM, "sendBasalProfile - SetIDPSegmentRequest: ERROR: ${responseText} - SetIDPSegmentRequest [index=${index},operation=DELETE_SEGMENT_ID]")
-            return false
-        }
-
-        val success = responseMessage?.isStatusOK == true
-
-        aapsLogger.info(LTag.PUMPCOMM, "sendBasalProfile - SetIDPSegmentRequest[segmentIndex=$index,op=DELETE_SEGMENT_ID] Status: success=$success")
-
-        return success
+        return this.tandemProfileManagement.sendBasalProfile(profile)
     }
 
 
     override fun getTime(): DataCommandResponse<PumpTimeDifferenceDto?> {
-        // TimeSinceResetRequest
+
         aapsLogger.info(LTag.PUMPCOMM, "getTime")
 
         val responseMessage = getCommunicationManager()?.sendCommand(TimeSinceResetRequest())
-            as TimeSinceResetResponse
+            as TimeSinceResetResponse?
 
         val responseText = checkResponse(responseMessage, "TimeSinceResetRequest")
 
@@ -1199,11 +949,11 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
             return DataCommandResponse(PumpCommandType.GetTime, false, responseText, null)
         }
 
-        val dtPump = DateTime(responseMessage.currentTimeInstant.toEpochMilli())
+        val dtPump = LocalDateTime.fromEpochMilliseconds(responseMessage!!.currentTimeInstant.toEpochMilli())
 
-        val pumpTimeDifference = PumpTimeDifferenceDto(DateTime.now(), dtPump)
+        val pumpTimeDifference = PumpTimeDifferenceDto(LocalDateTime.now(), dtPump)
 
-        return DataCommandResponse(PumpCommandType.SetTime, true,
+        return DataCommandResponse(PumpCommandType.GetTime, true,
                                    null,
                                    pumpTimeDifference)
     }
@@ -1247,11 +997,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: HomeScreenMirrorResponse? = getCommunicationManager()
             ?.sendCommand(HomeScreenMirrorRequest()) as HomeScreenMirrorResponse?
 
-        if (responseMessage!=null) {
-
-            //val gsonData = getJsonStringFromObject(responseMessage)
-            //aapsLogger.debug(LTag.PUMPCOMM, " MirrorResponse: $gsonData")
-
+        return if (responseMessage!=null) {
             val homeScreenMirrorDto = HomeScreenMirrorDto()
             homeScreenMirrorDto.parse(responseMessage.cargo)
 
@@ -1291,15 +1037,14 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
                 tandemPumpUtil.resetDriverStatusToConnected()
                 aapsLogger.error(LTag.PUMP, "getPumpStatus: driverStatus was latched at ErrorCommunicatingWithPump despite a successful status read — resetting to Connected")
             }
-            rxBus.send(EventPumpFragmentValuesChanged(PumpUpdateFragmentType.PumpStatus))
 
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.GetPumpStatus, true,
                 null,
                 homeScreenMirrorDto
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.GetPumpStatus, false,
                 "Error getting status from Pump: null",
                 null
@@ -1321,7 +1066,6 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
             DISMISS_ALERT      -> dismissNotificationAlert(data as Long)
             SET_QUICK_BOLUS    -> setQuickBolus(data as QuickBolusType)
             GET_MALFUNCTIONS   -> getMalfunctions()
-            SET_PUMP_SOUNDS    -> setPumpSounds(data as PumpGlobalsResponse.AnnunciationEnum)
             else               -> {
                 aapsLogger.error(TAG, "Unhandled Custom Command: ${commandType.name}")
                 DataCommandResponse(
@@ -1331,54 +1075,9 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
 
     }
 
-    private fun setPumpSounds(soundVolume: PumpGlobalsResponse.AnnunciationEnum): DataCommandResponse<AdditionalResponseDataInterface?> {
-
-        aapsLogger.info(LTag.PUMPCOMM, "set All Pump Sounds to ${soundVolume.name}")
-
-        // The GENERAL bit here writes what PumpGlobalsResponse reads back as buttonAnnun - the
-        // read and write messages use different names for the same pump setting.
-        // isSoundIncorrectlySet() also checks bolusAnnun and fillTubingAnnun. Neither has a
-        // matching field anywhere in pumpX2 (checked every request class with an Annun field,
-        // and the fill-tubing mode requests take no parameters at all), so this request can
-        // never correct either one - there is currently no known way to write them.
-        val changeBitmask = SetPumpSoundsRequest.ChangeBitmask.toBitmask(
-            SetPumpSoundsRequest.ChangeBitmask.QUICK_BOLUS,
-            SetPumpSoundsRequest.ChangeBitmask.GENERAL,
-            SetPumpSoundsRequest.ChangeBitmask.REMINDER,
-            SetPumpSoundsRequest.ChangeBitmask.ALERT,
-            SetPumpSoundsRequest.ChangeBitmask.ALARM
-        )
-
-        val pumpSoundRequest = SetPumpSoundsRequest(0, // firstByteUnknown
-                                                    soundVolume.id(), // quickBolus
-                                                    soundVolume.id(), // general (== PumpGlobalsResponse.buttonAnnun)
-                                                    soundVolume.id(), // reminder
-                                                    soundVolume.id(), // alert
-                                                    soundVolume.id(), // alarm
-                                                    0, // cgmAlertAnnunA (not changed, bit not set)
-                                                    0, // cgmAlertAnnunB (not changed, bit not set)
-                                                    changeBitmask)
-
-        val responseMessage: SetPumpSoundsResponse? = getCommunicationManager()
-            ?.sendCommand(pumpSoundRequest) as SetPumpSoundsResponse?
-
-        if (responseMessage!=null) {
-            return DataCommandResponse(
-                PumpCommandType.CustomCommand, responseMessage.status==0,
-                if (responseMessage.status==0) null else "Error sending SetPumpSoundsRequest(generalAnnun=${soundVolume.name}): status=${responseMessage.status}",
-                null
-            )
-        } else {
-            return DataCommandResponse(
-                PumpCommandType.CustomCommand, false,
-                "Error getting response from sending SetPumpSoundsRequest: null",
-                null
-            )
-        }
-    }
 
     private fun dismissNotificationAlert(value: Long): DataCommandResponse<AdditionalResponseDataInterface?> {
-        return dismissNotification(DismissNotificationRequest.NotificationType.ALERT, value);
+        return dismissNotification(DismissNotificationRequest.NotificationType.ALERT, value)
     }
 
 
@@ -1396,15 +1095,15 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: DismissNotificationResponse? = getCommunicationManager()
             ?.sendCommand(dismissNotificationRequest) as DismissNotificationResponse?
 
-        if (responseMessage!=null) {
-            return DataCommandResponse(
+        return if (responseMessage!=null) {
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, responseMessage.isStatusOK,
                 if (responseMessage.isStatusOK) null else "Error sending dismissNotification $details: status=${responseMessage.status}",
                 null
             )
         } else {
             aapsLogger.error(TAG, "Error getting response from sending dismissNotification $details: null")
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending dismissNotification $details: null",
                 null
@@ -1449,14 +1148,14 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
                 InsulinUnit.from1To1000(bolusAmount.toDouble()).toInt()
             )) as SetMaxBolusLimitResponse?
 
-        if (responseMessage!=null) {
-            return DataCommandResponse(
+        return if (responseMessage!=null) {
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, responseMessage.isStatusOK,
                 if (responseMessage.isStatusOK) null else "Error sending SetMaxBolusLimit(maxBolus=${bolusAmount}): status=${responseMessage.status}",
                 null
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending SetMaxBolusLimit: null",
                 null
@@ -1472,18 +1171,18 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: AlertStatusResponse? = getCommunicationManager()
             ?.sendCommand(AlertStatusRequest()) as AlertStatusResponse?
 
-        if (responseMessage!=null) {
+        return if (responseMessage!=null) {
 
             val alertStatusDto = AlertStatusDto()
             alertStatusDto.parse(responseMessage.cargo)
 
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, true,
                 null,
                 alertStatusDto
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending AlertStatusRequest: null",
                 null
@@ -1530,7 +1229,7 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: MalfunctionBitmaskStatusResponse? = getCommunicationManager()
             ?.sendCommand(MalfunctionStatusRequest()) as MalfunctionBitmaskStatusResponse?
 
-        if (responseMessage!=null) {
+        return if (responseMessage!=null) {
 
             val bundle = NotificationBundle()
             val alertResponse: AlertStatusResponse? = getCommunicationManager()
@@ -1554,13 +1253,13 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
             malfunctionStatusDto.parse(responseMessage.cargo)
 
 
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, true,
                 null,
                 malfunctionStatusDto
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending MalfunctionStatusRequest: null",
                 null
@@ -1574,18 +1273,18 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: PumpGlobalsResponse? = getCommunicationManager()
             ?.sendCommand((PumpGlobalsRequest())) as PumpGlobalsResponse?
 
-        if (responseMessage!=null) {
+        return if (responseMessage!=null) {
 
             val pumpGlobalsDto = PumpGlobalsDto()
             pumpGlobalsDto.parse(responseMessage.cargo)
 
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, true,
                 null,
                 pumpGlobalsDto
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response for getQuickBolus: null",
                 null
@@ -1608,14 +1307,14 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: SetMaxBasalLimitResponse? = getCommunicationManager()
             ?.sendCommand(newMaxBasalLimit) as SetMaxBasalLimitResponse?
 
-        if (responseMessage!=null) {
-            return DataCommandResponse(
+        return if (responseMessage!=null) {
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, responseMessage.status==0,
                 if (responseMessage.status==0) null else "Error sending SetMaxBasalLimit(maxBasal=${basalAmount}): status=${responseMessage.status}",
                 null
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending SetMaxBasalLimit: null",
                 null
@@ -1627,26 +1326,25 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     private fun setQuickBolus(quickBolusType: QuickBolusType): DataCommandResponse<AdditionalResponseDataInterface?> {
         aapsLogger.info(LTag.PUMPCOMM, "set QuickBolus [quickBolus=$quickBolusType]")
 
-        val quickBolusIncrement = SetQuickBolusSettingsRequest.QuickBolusIncrement.valueOf(quickBolusType.name)
+        val quickBolusIncrement = quickBolusType.quickBolusIncrement
 
         val responseMessage: SetQuickBolusSettingsResponse? = getCommunicationManager()
             ?.sendCommand(SetQuickBolusSettingsRequest(quickBolusIncrement)) as SetQuickBolusSettingsResponse?
 
-        if (responseMessage!=null) {
-            return DataCommandResponse(
+        return if (responseMessage!=null) {
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, responseMessage.status==0,
                 if (responseMessage.status==0) null else "Error sending SetQuickBolusSettings(quickBolus=$quickBolusType): status=${responseMessage.status}",
                 null
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending SetQuickBolusSettings: null",
                 null
             )
         }
     }
-
 
 
     private fun setControlIQDisabled(): DataCommandResponse<AdditionalResponseDataInterface?> {
@@ -1656,14 +1354,14 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
         val responseMessage: ChangeControlIQSettingsResponse? = getCommunicationManager()
             ?.sendCommand(ChangeControlIQSettingsRequest(false, 0, 0)) as ChangeControlIQSettingsResponse?
 
-        if (responseMessage!=null) {
-            return DataCommandResponse(
+        return if (responseMessage!=null) {
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, responseMessage.isStatusOK,
                 if (responseMessage.isStatusOK) null else "Error sending ChangeControlIQSettings(enabled=false): status=${responseMessage.status}",
                 null
             )
         } else {
-            return DataCommandResponse(
+            DataCommandResponse(
                 PumpCommandType.CustomCommand, false,
                 "Error getting response from sending ChangeControlIQSettings: null",
                 null
@@ -1672,55 +1370,61 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     }
 
 
-
-
     private inline fun <reified T>  sendAndReceivePumpData(commandType: PumpCommandType,
                                                            requestMessage: Message,
                                                            decode: (responseMessage: Message) -> T
     ): T {
 
-        aapsLogger.info(TAG, "TANDEMDBG: sendAndReceivePumpData for $commandType  - Request message: ${requestMessage.javaClass.name}")
+        aapsLogger.debug(TAG, "sendAndReceivePumpData for $commandType  - Request message: ${requestMessage.javaClass.name}")
 
         val responseMessage: Message? = getCommunicationManager()?.sendCommand(requestMessage)
 
-        aapsLogger.info(TAG, "TANDEMDBG: sendAndReceivePumpData: Response: $responseMessage")
+        aapsLogger.debug(TAG, "sendAndReceivePumpData: Response: $responseMessage")
 
-        return if (responseMessage==null) {
-            DataCommandResponse(
-                commandType, false, "Error communicating with pump (timeout).", null) as T
-        } else if (responseMessage is ErrorResponse) {
-            DataCommandResponse(
-                commandType, false, "Error communicating with pump. Error: ${responseMessage.errorCode.name}", null) as T
-        } else {
-            val response = decode(responseMessage)
+        return when (responseMessage) {
+            null             -> {
+                DataCommandResponse(
+                    commandType, false, "Error communicating with pump (timeout).", null
+                ) as T
+            }
+            is ErrorResponse -> {
+                DataCommandResponse(
+                    commandType, false, "Error communicating with pump. Error: ${responseMessage.errorCode.name}", null
+                ) as T
+            }
 
-            //aapsLogger.info(TAG, "TANDEMDBG: sendAndReceivePumpData: decoded Response: ${response}")
-
-            response
+            else             -> {
+                val response = decode(responseMessage)
+                response
+            }
         }
     }
 
 
     private fun getCorrectRequest(command: TandemCommandType): Message {
 
-        return if (this.tandemPumpStatus.tandemPumpFirmware == TandemPumpApiVersion.VERSION_2_1_to_2_4) {
-            when(command) {
-                TandemCommandType.ControlIQInfo  -> ControlIQInfoV1Request()
-                TandemCommandType.CurrentBattery -> CurrentBatteryV1Request()
+        return when (this.tandemPumpStatus.tandemPumpFirmware) {
+            TandemPumpApiVersion.VERSION_2_1_to_2_4 -> {
+                when (command) {
+                    TandemCommandType.ControlIQInfo  -> ControlIQInfoV1Request()
+                    TandemCommandType.CurrentBattery -> CurrentBatteryV1Request()
+                }
             }
-        } else if (this.tandemPumpStatus.tandemPumpFirmware == TandemPumpApiVersion.Unknown) {
-            throw Exception("Unidentified version: ${this.tandemPumpStatus.tandemPumpFirmware} - ${tandemPumpStatus.apiVersionResponse?.apiVersion}")
-        } else {
-            when(command) {
-                TandemCommandType.ControlIQInfo  -> ControlIQInfoV2Request()
-                TandemCommandType.CurrentBattery -> CurrentBatteryV2Request()
+            // TandemPumpApiVersion.Unknown            -> {
+            //     throw Exception("Unidentified version: ${this.tandemPumpStatus.tandemPumpFirmware} - ${tandemPumpStatus.apiVersionResponse?.apiVersion}")
+            // }
+            else                                    -> {
+                when (command) {
+                    TandemCommandType.ControlIQInfo  -> ControlIQInfoV2Request()
+                    TandemCommandType.CurrentBattery -> CurrentBatteryV2Request()
+                }
             }
         }
     }
 
 
-    init {
-        supportedCommandsList = setOf(
+    override fun getSupportedCommands(): Set<PumpCommandType> {
+        return setOf(
             PumpCommandType.GetFirmwareVersion,
             PumpCommandType.GetRemainingInsulin,
             PumpCommandType.GetTime,
@@ -1734,17 +1438,8 @@ class TandemPumpConnector(var tandemPumpStatus: TandemPumpStatus,
     }
 
 
-    override fun getSupportedCommands(): Set<PumpCommandType> {
-        return supportedCommandsList
-    }
-
-
     fun isConnected(): Boolean {
-        return if (tandemPumpCommunicationManager==null) {
-            false
-        } else {
-            getCommunicationManager()?.connected == true
-        }
+        return tandemPumpCommunicationManager != null && getCommunicationManager()?.connected == true
     }
 
 }

@@ -5,12 +5,13 @@ import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.resources.ResourceHelper
-import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.objects.extensions.pureProfileFromJson
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.pump.common.data.BasalProfileDto
 import app.aaps.pump.common.driver.connector.commands.response.DataCommandResponse
+import app.aaps.pump.common.driver.connector.defs.PumpCommandType
+import app.aaps.pump.common.defs.BolusType
 import app.aaps.pump.tandem.common.data.IDPSegmentDto
 import app.aaps.pump.tandem.common.data.PumpProfileDto
 import app.aaps.pump.tandem.common.driver.TandemPumpStatus
@@ -20,26 +21,40 @@ import app.aaps.shared.tests.TestBase
 import app.aaps.shared.tests.TestPumpPlugin
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBatteryAbstractResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.CurrentBatteryV2Response
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSegmentResponse
 import com.jwoglom.pumpx2.pump.messages.response.currentStatus.IDPSettingsResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.InsulinStatusResponse
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.LastBolusStatusV2Response
+import com.jwoglom.pumpx2.pump.messages.response.currentStatus.TempRateResponse
+import java.time.Instant
 import org.json.JSONObject
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertNotNull
 import org.mockito.Mock
 import org.mockito.Mockito
 import org.mockito.Mockito.anyInt
 import org.mockito.Mockito.anyString
 import org.mockito.Mockito.`when`
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TandemDataConverterTest : TestBase() {
+
+    private companion object {
+
+        const val BOLUS_ID = 1234
+        const val BOLUS_PUMP_SECONDS = 600_000_000L
+        val TANDEM_EPOCH: Instant = Instant.parse("2008-01-01T00:00:00Z")
+    }
 
     @Mock lateinit var activePlugin: ActivePlugin
     @Mock lateinit var rh: ResourceHelper
     @Mock lateinit var context: Context
     @Mock lateinit var aps: APS
-    @Mock lateinit var sp: SP
     @Mock lateinit var tandemPumpStatus: TandemPumpStatus
     @Mock lateinit var tandemPumpUtil : TandemPumpUtil
 
@@ -52,7 +67,6 @@ class TandemDataConverterTest : TestBase() {
     fun prepare() {
         val testPumpPlugin = TestPumpPlugin(rh)
 
-        sp = Mockito.mock(SP::class.java)
         tandemPumpUtil = Mockito.mock(TandemPumpUtil::class.java)
         tandemPumpStatus = Mockito.mock(TandemPumpStatus::class.java)
 
@@ -71,23 +85,50 @@ class TandemDataConverterTest : TestBase() {
 
 
     @Test
-    fun getTbrMap() {
-    }
-
-    @Test
-    fun setTbrMap() {
-    }
-
-    @Test
-    fun convertMessageToValue() {
-    }
-
-    @Test
     fun getInsulinStatus() {
+        // The pump gives the reservoir in whole units.
+        val insulinStatus = this.unitToTest!!.getInsulinStatus(InsulinStatusResponse(150, 0, 20))
+
+        assertTrue(insulinStatus.isSuccess)
+        assertEquals(150.0, insulinStatus.value!!, 0.001)
+    }
+
+    @Test
+    fun getBolus() {
+        // As the captured SMB of 2026-12-09 (status=1, bolusStatusId=3, delivered=130, requested=130, bolusSourceId=8),
+        // with a bolus id and a time. Volumes are in milliunits, the time in seconds since 2008-01-01 (pump time).
+        val bolus = this.unitToTest!!.getBolus(LastBolusStatusV2Response(1, BOLUS_ID, BOLUS_PUMP_SECONDS, 130, 3, 8, 0, 0, 130))
+
+        assertTrue(bolus.isSuccess)
+        val bolusData = bolus.value!!
+        assertEquals(BOLUS_ID.toLong(), bolusData.bolusId)
+        assertEquals(0.13, bolusData.amountImmediateDelivered!!, 0.0001)
+        assertEquals(0.13, bolusData.amountImmediateRequested!!, 0.0001)
+        assertTrue(bolusData.fullyDelivered)
+        assertEquals(BolusType.NORMAL, bolusData.bolusType)
+        assertEquals(TANDEM_EPOCH.plusSeconds(BOLUS_PUMP_SECONDS).toEpochMilli(), bolusData.timestamp)
+    }
+
+    @Test
+    fun getBolusThePumpStopped() {
+        // 0.5 U of 2.0 U given: the pump stopped the bolus (an occlusion, for example).
+        val bolusData = this.unitToTest!!.getBolus(LastBolusStatusV2Response(1, BOLUS_ID, BOLUS_PUMP_SECONDS, 500, 3, 8, 0, 0, 2000)).value!!
+
+        assertEquals(0.5, bolusData.amountImmediateDelivered!!, 0.0001)
+        assertEquals(2.0, bolusData.amountImmediateRequested!!, 0.0001)
+        assertFalse(bolusData.fullyDelivered)
     }
 
     @Test
     fun getTempBasalRate() {
+        // The pump gives the duration in seconds: 1800 s is 30 min.
+        val tempRateResponse = this.unitToTest!!.getTempBasalRate(TempRateResponse(true, 150, 0L, 1800))
+
+        assertNotNull(tempRateResponse)
+        assertNotNull(tempRateResponse.value)
+        val tempPair = tempRateResponse.value!!
+        assertEquals(150.0, tempPair.insulinRate, 0.1)
+        assertEquals(30, tempPair.durationMinutes)
     }
 
     @Test
@@ -197,8 +238,9 @@ class TandemDataConverterTest : TestBase() {
                      basalRate = 1200, targetBg = 108, index = 2, sensitivity = 108, carbRatio = 30000)
         checkSegment(segment = idpSegmentsFromProfile[3], timeAsHours = 13,
                      basalRate = 1400, targetBg = 90, index = 3, sensitivity = 126, carbRatio = 20000)
+        // ISF 7.1 mmol/L is 127.93 mg/dL: rounded to 128, not cut to 127 (D5 in _docs/PUMP_DRIVER_ACCEPTANCE.md)
         checkSegment(segment = idpSegmentsFromProfile[4], timeAsHours = 18,
-                     basalRate = 2200, targetBg = 90, index = 4, sensitivity = 127, carbRatio = 20000)
+                     basalRate = 2200, targetBg = 90, index = 4, sensitivity = 128, carbRatio = 20000)
         checkSegment(segment = idpSegmentsFromProfile[5], timeAsHours = 20,
                      basalRate = 3000, targetBg = 108, index = 5, sensitivity = 144, carbRatio = 60000)
 
@@ -224,43 +266,13 @@ class TandemDataConverterTest : TestBase() {
 
     @Test
     fun getBatteryResponse() {
-    }
+        val batteryResponse = this.unitToTest!!.getBatteryResponse(CurrentBatteryV2Response(0, 54, 0, 0, 0, 0, 0))
 
-    @Test
-    fun decodeHistoryLogs() {
-    }
-
-    @Test
-    fun decodeHistoryLog() {
-    }
-
-    @Test
-    fun createHistoryLogDto() {
-    }
-
-    @Test
-    fun getAapsLogger() {
-    }
-
-    @Test
-    fun setAapsLogger() {
+        assertNotNull(batteryResponse)
+        assertEquals(54, batteryResponse.value)
     }
 
 
 
-    @Test
-    fun getPumpStatus() {
-    }
 
-    @Test
-    fun setPumpStatus() {
-    }
-
-    @Test
-    fun getPumpUtil() {
-    }
-
-    @Test
-    fun setPumpUtil() {
-    }
 }

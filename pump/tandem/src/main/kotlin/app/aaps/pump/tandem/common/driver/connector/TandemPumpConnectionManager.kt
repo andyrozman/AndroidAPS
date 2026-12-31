@@ -2,18 +2,16 @@ package app.aaps.pump.tandem.common.driver.connector
 
 import android.content.Context
 import app.aaps.pump.common.driver.connector.mgr.PumpConnectionManager
-import app.aaps.pump.common.defs.PumpConfigurationTypeInterface
 import app.aaps.pump.common.driver.connector.commands.data.AdditionalResponseDataInterface
+import app.aaps.pump.common.driver.connector.commands.parameters.PumpConfigurationTypeInterface
 import app.aaps.pump.common.driver.connector.commands.response.DataCommandResponse
 import app.aaps.pump.common.driver.connector.PumpConnectorInterface
 import app.aaps.pump.common.driver.connector.defs.PumpCommandType
-import app.aaps.pump.tandem.common.comm.TandemDataConverter
 import app.aaps.pump.tandem.common.util.TandemPumpUtil
 import app.aaps.pump.common.defs.PumpDriverState
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.rx.bus.RxBus
-import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.pump.common.defs.BolusData
 import app.aaps.pump.tandem.common.driver.TandemPumpStatus
@@ -39,11 +37,10 @@ class TandemPumpConnectionManager(
     val tandemPumpStatus: TandemPumpStatus,
     val tandemPumpUtil: TandemPumpUtil,
     aapsLogger: AAPSLogger,
-    rxBus: RxBus,
     context: Context,
     var preferences: Preferences,
     val tandemConnector: TandemPumpConnector
-): PumpConnectionManager(tandemPumpStatus, tandemPumpUtil, aapsLogger, rxBus, context) {
+): PumpConnectionManager(pumpStatus = tandemPumpStatus, pumpUtil = tandemPumpUtil, aapsLogger = aapsLogger, context = context) {
 
 
     override fun connectToPump(): Boolean {
@@ -95,14 +92,16 @@ class TandemPumpConnectionManager(
     }
 
 
-    override fun disconnectFromPump(): Boolean {
+    override fun disconnectFromPump(disposeConnection: Boolean): Boolean {
 
-        aapsLogger.debug(TAG, "DUB Disconnect from Pump")
+        aapsLogger.debug(TAG, "Disconnect from Pump")
 
         tandemPumpStatus.setLastCommunicationToNow()
         pumpUtil.driverStatus = PumpDriverState.Disconnected
 
-        return tandemConnector.disconnectFromPump()
+        inConnectMode = false
+
+        return tandemConnector.disconnectFromPump(disposeConnection)
     }
 
 
@@ -209,7 +208,6 @@ class TandemPumpConnectionManager(
 
     private fun setNotificationSemaphore() {
         tandemPumpStatus.semaphoreNotifications = true
-        tandemPumpStatus.semaphoreNeedsRefresh = true
     }
 
 

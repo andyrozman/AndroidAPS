@@ -1,13 +1,13 @@
 package app.aaps.pump.tandem.common.util
 
-import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import androidx.annotation.RequiresPermission
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.keys.interfaces.BooleanPreferenceKey
@@ -22,6 +22,7 @@ import app.aaps.pump.tandem.common.data.defs.RefreshData
 import app.aaps.pump.tandem.common.driver.TandemPumpStatus
 import app.aaps.pump.tandem.common.events.EventRefreshPumpData
 import app.aaps.pump.tandem.common.keys.TandemIntPreferenceKey
+import app.aaps.pump.tandem.common.keys.TandemStringNonPreferenceKey
 import app.aaps.pump.tandem.common.keys.TandemStringPreferenceKey
 import app.aaps.pump.tandem.common.driver.connector.def.TandemCustomCommand
 import com.jwoglom.pumpx2.pump.PumpState
@@ -31,18 +32,20 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 
+
 @SingleIn(AppScope::class)
 @Inject
 class TandemPumpUtil(
     aapsLogger: AAPSLogger,
-    rxBus: RxBus,
+    val rxBus: RxBus,
     context: Context,
     resourceHelper: ResourceHelper,
     notificationManager: NotificationManager,
+    pumpSync: PumpSync,
     preferences: Preferences,
     var tandemPumpStatus: TandemPumpStatus,
 
-): PumpUtil(aapsLogger, rxBus, context, resourceHelper, notificationManager, preferences) {
+): PumpUtil(aapsLogger, context, resourceHelper, notificationManager, preferences) {
 
 
     fun getTimeFromPumpAsEpochMillis(pumpTime: Long): Long {
@@ -204,7 +207,7 @@ class TandemPumpUtil(
      * nothing to unbond against. Async — returns quickly; actual unbond arrives via
      * ACTION_BOND_STATE_CHANGED broadcast.
      */
-    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
+    @SuppressLint("MissingPermission")
     fun removeAndroidBond(btAddress: String?): Boolean {
         if (btAddress.isNullOrEmpty()) {
             aapsLogger.info(LTag.PUMPBTCOMM, "removeAndroidBond: no address provided, skipping")
@@ -278,11 +281,37 @@ class TandemPumpUtil(
     }
 
 
-    // we don't use real pumpId, because each of items would have a lot of entries, but each of boluses or tbr has
-    // also uniqueId, which is the one we use, prefixed, so that we differentiate
+    private val pumpIdRounds = PumpIdRounds(
+        load = { preferences.get(TandemStringNonPreferenceKey.PumpIdRounds) },
+        save = { preferences.put(TandemStringNonPreferenceKey.PumpIdRounds, it) },
+        onReadError = { aapsLogger.error(LTag.PUMPCOMM, "PumpIdRounds: stored state cannot be read, starting again at round 0", it) }
+    )
+
+
+    /**
+     * Gives the pump id for the AAPS database. We don't use the real pumpId (each item has a lot of entries), but
+     * the id of the bolus or TBR, with a prefix, so that we can tell them apart.
+     *
+     * The pump id is 16-bit and comes again after 65535, so it is first made a full id (round × 65536 + id) with
+     * [PumpIdRounds]. All TBR and bolus ids, of the driver and of the history, must come through here, so that the
+     * same pump id always gives the same database id.
+     */
     fun getPrefixedIdForDb(pumpEventId: Long, isBolus: Boolean): Long {
-        val newNumber = if (isBolus) BOLUS_PREFIX else TBR_PREFIX
-        return newNumber + pumpEventId
+        val prefix = if (isBolus) BOLUS_PREFIX else TBR_PREFIX
+        val serial = tandemPumpStatus.serialNumber
+
+        if (serial == 0L || pumpEventId !in 0 until PumpIdRounds.ID_RANGE) {
+            aapsLogger.error(LTag.PUMPCOMM, "getPrefixedIdForDb: id stored without round [serial=$serial, pumpEventId=$pumpEventId, isBolus=$isBolus]")
+            return prefix + pumpEventId
+        }
+
+        val kind = if (isBolus) PumpIdRounds.Kind.BOLUS else PumpIdRounds.Kind.TBR
+        return prefix + pumpIdRounds.toFullId(serial.toString(), kind, pumpEventId)
+    }
+
+
+    fun getSuspendIdForDb(sequenceId: Long): Long {
+        return SUSPEND_PREFIX + sequenceId
     }
 
 
@@ -297,8 +326,9 @@ class TandemPumpUtil(
 
         var PAIRING_CODE_TYPE = PairingCodeType.SHORT_6CHAR  // defaults to 6char for Mobi (if we would implement tslim, we could set this differently from main pumpPlugin class
 
-        const val TBR_PREFIX: Int = 100000000
-        const val BOLUS_PREFIX: Int = 500000000
+        const val TBR_PREFIX: Int =      100000000
+        const val BOLUS_PREFIX: Int =    500000000
+        const val SUSPEND_PREFIX: Int = 1500000000
     }
 
 

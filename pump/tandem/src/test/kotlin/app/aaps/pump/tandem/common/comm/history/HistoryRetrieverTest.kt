@@ -581,6 +581,36 @@ class HistoryRetrieverTest {
     }
 
 
+    /** One new record since the last read: it must be asked for, or it is never read. */
+    @Test
+    fun receivedStatus_NextRead_OneNewRecord() {
+        val historySummaryDto = createHistorySummaryAndSetToClass()
+        historySummaryDto.startRecord = 0
+        historySummaryDto.lastRecord = 9
+
+        unitToTest.receivedStatus(HistoryLogStatusResponse(11, 0, 10))
+
+        val newHistory = historySummaryDto.activeProcessing.filter { it.newHistory }
+        assertEquals(1, newHistory.size)
+        assertEquals(10L, newHistory[0].startSequence)
+        assertEquals(10L, newHistory[0].endSequence)
+    }
+
+    /** 201 new records: two chunks of 200 and 1, together every record from 10 to 210. */
+    @Test
+    fun receivedStatus_NextRead_RangeLeavesOneRecord() {
+        val historySummaryDto = createHistorySummaryAndSetToClass()
+        historySummaryDto.startRecord = 0
+        historySummaryDto.lastRecord = 9
+
+        unitToTest.receivedStatus(HistoryLogStatusResponse(211, 0, 210))
+
+        val newHistory = historySummaryDto.activeProcessing.filter { it.newHistory }
+        assertEquals(201, newHistory.sumOf { it.numberOfLogs })
+        assertEquals(10L, newHistory.minOf { it.startSequence })
+    }
+
+
     @Test
     fun addMissingItems_InChunk_All() {
         val historyRequestInfo = HistoryRequestInfo(
@@ -615,6 +645,49 @@ class HistoryRetrieverTest {
 
         assertActiveProcessing(historySummaryDto, 7, 11)
         assertActiveProcessing(historySummaryDto, 16, 18)
+    }
+
+    @Test
+    fun `a missing last record of a chunk is asked for again`() {
+        val historyRequestInfo = HistoryRequestInfo(startSequence = 0, endSequence = 4, newHistory = true)
+
+        historyRequestInfo.historyLogMap.putAll(createMapOfHistoryLogs(HistoryLogsParameter.Any, 0, 1, 2, 3))
+
+        val historySummaryDto = createHistorySummaryAndSetToClass()
+
+        unitToTest.addMissingItemsInChunk(historyRequestInfo)
+
+        assertEquals(1, historySummaryDto.activeProcessing.size)
+        assertActiveProcessing(historySummaryDto, 4, 4)
+        assertTrue(historySummaryDto.activeProcessing.first().newHistory)
+    }
+
+    @Test
+    fun `missing records of one record each are each asked for again`() {
+        val historyRequestInfo = HistoryRequestInfo(startSequence = 0, endSequence = 6)
+
+        historyRequestInfo.historyLogMap.putAll(createMapOfHistoryLogs(HistoryLogsParameter.Any, 1, 3, 4, 5))
+
+        val historySummaryDto = createHistorySummaryAndSetToClass()
+
+        unitToTest.addMissingItemsInChunk(historyRequestInfo)
+
+        assertEquals(3, historySummaryDto.activeProcessing.size)
+        assertActiveProcessing(historySummaryDto, 0, 0)
+        assertActiveProcessing(historySummaryDto, 2, 2)
+        assertActiveProcessing(historySummaryDto, 6, 6)
+    }
+
+    @Test
+    fun `a chunk of one record that is missing is asked for again`() {
+        val historyRequestInfo = HistoryRequestInfo(startSequence = 9, endSequence = 9)
+
+        val historySummaryDto = createHistorySummaryAndSetToClass()
+
+        unitToTest.addMissingItemsInChunk(historyRequestInfo)
+
+        assertEquals(1, historySummaryDto.activeProcessing.size)
+        assertActiveProcessing(historySummaryDto, 9, 9)
     }
 
 
